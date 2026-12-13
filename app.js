@@ -1,6 +1,6 @@
 const pages = []
 const share = document.querySelector('#share')
-share.hidden = !navigator.canShare
+
 const main = document.querySelector('main')
 const note = document.querySelector('#note')
 const save = document.querySelector('#save')
@@ -43,14 +43,14 @@ function render(){
     })
     main.append(row)
   })
-  share.disabled=save.disabled=!pages.length
+  save.disabled=!pages.length
 }
 render()
 function busy(value){
   document.body.classList.toggle('busy',value)
   main.inert=value
   for(const input of document.querySelectorAll('input'))input.disabled=value
-  share.disabled=save.disabled=value||!pages.length
+  save.disabled=value||!pages.length
 }
 async function add(file){
   const img=new Image()
@@ -85,7 +85,33 @@ for(const input of document.querySelectorAll('input'))input.onchange=async()=>{
   busy(false)
   if(errors)note.textContent=errors+'枚を読み込めませんでした。'
 }
-share.onclick=save.onclick=async(event)=>{
+const panel=document.querySelector('#export')
+const choose=document.querySelector('#choose')
+const download=document.querySelector('#download')
+const guide=document.querySelector('#guide')
+const result=document.querySelector('#result')
+const picker=typeof window.showSaveFilePicker==='function'
+const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||
+  (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1)
+let file
+function showOptions(){
+  let canShare=false
+  try{
+    canShare=!!navigator.share && (!navigator.canShare || navigator.canShare({files:[file]}))
+  }catch{}
+  document.querySelector('#filename').textContent=file.name+' · '+pages.length+'ページ'
+  document.querySelector('#local').hidden=!ios
+  choose.hidden=!picker&&!canShare
+  share.hidden=!picker||!canShare
+  choose.textContent=picker?'保存先を選ぶ':ios?'保存先を選ぶ（共有）':'共有して保存'
+  if(picker) guide.textContent='保存先のフォルダとファイル名を指定できます。'
+  else if(ios && canShare) guide.textContent='「保存先を選ぶ（共有）」を押し、共有メニューで「“ファイル”に保存」を選択。フォルダを選んで「保存」を押します。'
+  else if(ios) guide.textContent='この環境では直接共有できません。ダウンロード後、PDFを開いて共有メニューの「“ファイル”に保存」から保存先を選んでください。'
+  else guide.textContent=canShare?'共有メニューで保存先のアプリを選んでください。':'保存先はブラウザのダウンロード設定に従います。'
+  result.textContent=''
+  panel.showModal()
+}
+save.onclick=async()=>{
   busy(true)
   note.textContent='PDFを作成中…'
   try{
@@ -97,20 +123,51 @@ share.onclick=save.onclick=async(event)=>{
       page.drawImage(img,{x:0,y:0,width,height})
       page.setRotation(PDFLib.degrees(angle))
     }
-    const file=new File([await pdf.save()],'Book-'+Date.now()+'.pdf',{type:'application/pdf'})
-    if(event.target===share && navigator.canShare?.({files:[file]}) && navigator.userActivation?.isActive){
-      await navigator.share({files:[file]})
-    }else{
-      const a=document.createElement('a')
-      a.href=URL.createObjectURL(file)
-      a.download=file.name
-      document.body.append(a)
-      a.click()
-      a.remove()
-      setTimeout(()=>URL.revokeObjectURL(a.href),120000)
-    }
-    note.textContent='保存先でPDFをご確認ください。'
-  }catch(e){note.textContent=e.name==='AbortError'?'保存をキャンセルしました。':'PDFを保存できませんでした。もう一度お試しください。'}
-  finally{busy(false)}
+    const now=new Date()
+    const stamp=[now.getFullYear(),now.getMonth()+1,now.getDate(),now.getHours(),now.getMinutes(),now.getSeconds()].map(n=>String(n).padStart(2,'0')).join('')
+    file=new File([await pdf.save()],'Book-'+stamp.slice(0,8)+'-'+stamp.slice(8)+'.pdf',{type:'application/pdf'})
+    note.textContent='保存先でPDFを確認するまで、この画面を閉じないでください。'
+    showOptions()
+  }catch{
+    note.textContent='PDFを作成できませんでした。もう一度お試しください。'
+  }finally{busy(false)}
 }
-
+// Start the system dialog directly from a fresh tap, even after a long PDF build.
+choose.onclick=share.onclick=async event=>{
+  const usePicker=picker && event.currentTarget===choose
+  const current=file
+  panel.querySelectorAll('button').forEach(b=>b.disabled=true)
+  result.textContent=''
+  try{
+    if(usePicker){
+      const handle=await window.showSaveFilePicker({
+        suggestedName:current.name,types:[{description:'PDF',accept:{'application/pdf':['.pdf']}}]
+      })
+      const writer=await handle.createWritable()
+      await writer.write(current)
+      await writer.close()
+      result.textContent=handle.name+' を保存しました。'
+    }else{
+      await navigator.share({files:[current]})
+      result.textContent='保存先でPDFをご確認ください。見つからない場合は、もう一度保存先を選べます。'
+    }
+  }catch(e){
+    result.textContent=e.name==='AbortError'?'キャンセルしました。もう一度選べます。':'保存先を開けないか、書き込めませんでした。再度お試しください。'
+  }finally{
+    panel.querySelectorAll('button').forEach(b=>b.disabled=false)
+  }
+}
+download.onclick=()=>{
+  const link=document.createElement('a')
+  const url=URL.createObjectURL(file)
+  link.href=url
+  link.download=file.name
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(()=>URL.revokeObjectURL(url),120000)
+  result.textContent='ダウンロードを要求しました。保存先はブラウザの設定に従います。'
+}
+document.querySelector('#close').onclick=()=>panel.close()
+panel.oncancel=e=>{if(choose.disabled)e.preventDefault()}
+panel.onclose=()=>{file=null}

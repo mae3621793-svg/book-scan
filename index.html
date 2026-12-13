@@ -16,6 +16,15 @@ article img{width:60px;height:80px;object-fit:contain;margin-right:auto}
 article button{padding:10px;background:#edf3ef;color:inherit;font-size:15px}
 button:disabled{opacity:.4}footer{position:sticky;bottom:0;padding:15px 0;background:#f5f4ee}[hidden]{display:none}footer button{flex:1}
 #note{text-align:center;color:#546964}body.busy label{pointer-events:none;opacity:.5}
+dialog{color:inherit;background:#fff;border:0;border-radius:20px;padding:22px;width:min(92%,420px);max-height:90vh;overflow:auto}
+dialog::backdrop{background:#0b2926a8}
+dialog h2{margin:0 0 12px;font-size:21px}
+dialog p{font-size:15px;margin:10px 0}
+dialog button{width:100%;margin-top:12px}
+#filename{color:#124840;background:#eff4f2;border-radius:10px;padding:10px;overflow-wrap:anywhere;font-weight:600}
+#result{color:#884313}
+#download,#close{color:#124840;background:#eff4f2}
+#close{background:none}
 </style>
 <header><img src="icon-180.png" width="36" alt="">本のスキャナ<small id="status">オフライン準備中</small></header>
 <section><h1>本を撮って、PDFに。</h1><p>ページ全体が入るように撮影してください。<br>画像はこの端末内だけで処理します。</p>
@@ -23,6 +32,18 @@ button:disabled{opacity:.4}footer{position:sticky;bottom:0;padding:15px 0;backgr
 <label>写真から追加<input hidden type="file" accept="image/*" multiple></label></section>
 <h2 id="count"></h2><main></main>
 <p id="note" role="status"></p>
-<footer><button id="share" hidden disabled>共有</button><button id="save" disabled>PDFを保存</button></footer>
+<footer><button id="save" disabled>PDFを作成して保存</button></footer>
+<dialog id="export" aria-labelledby="title">
+<h2 id="title">PDFの保存先を選ぶ</h2>
+<p id="filename"></p>
+<p id="guide"></p>
+<p id="local"><b>オフラインでは「このiPhone内」</b>を選んでください。iCloud Driveへの同期には通信が必要です。</p>
+<button id="choose">保存先を選ぶ</button>
+<button id="share">共有</button>
+<button id="download">通常のダウンロード</button>
+<p id="result" role="status"></p>
+<button id="close">ページ一覧に戻る</button>
+</dialog>
 <script src="pdf-lib.min.js"></script><script src="app.js"></script></html>
+
 
