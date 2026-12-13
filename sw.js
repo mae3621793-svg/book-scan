@@ -1,7 +1,11 @@
-const files=["index.html","app.js","manifest.webmanifest","icon-180.png","icon-192.png","icon-512.png","pdf-lib.min.js"], version="163006d32f2d3eadf4c0c6ad34d4c2cba6a593a8e4b584d341c80ac8a4160116"
+const files=["index.html","app.js","camera.js","manifest.webmanifest","icon-180.png","icon-192.png","icon-512.png","pdf-lib.min.js"], version="ab9eecaa62ca18096f3abf985445295eaafff1df0068f2a5028000873bed6510"
 const prefix=self.registration.scope+'book-'
 const name=prefix+version
-self.oninstall=e=>e.waitUntil(caches.open(name).then(cache=>cache.addAll(files.map(path=>new Request(new URL(path,self.registration.scope),{cache:"reload"})))))
+self.oninstall=e=>e.waitUntil((async()=>{
+  const cache=await caches.open(name)
+  await cache.addAll(files.map(path=>new Request(new URL(path,self.registration.scope),{cache:"reload"})))
+  await self.skipWaiting()
+})())
 self.onactivate=e=>e.waitUntil((async()=>{
   for(const key of await caches.keys())if(key.startsWith(prefix)&&key!==name)await caches.delete(key)
   await self.clients.claim()

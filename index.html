@@ -25,11 +25,45 @@ dialog button{width:100%;margin-top:12px}
 #result{color:#884313}
 #download,#close{color:#124840;background:#eff4f2}
 #close{background:none}
+#auto{width:100%;background:#ffca71;color:#233d33;display:flex;align-items:center;justify-content:center;gap:9px}
+#auto svg{width:23px;fill:none;stroke:currentColor;stroke-width:1.8}
+.sources{display:flex;gap:8px;margin-top:10px}
+.sources label{flex:1;background:#ffffff14;color:white;margin:0;padding:13px 2px;font-size:14px}
+#camera{margin:0;width:100%;max-width:none;height:100%;max-height:none;background:#081e1b;color:white;padding:12px;border-radius:0;overflow:auto}
+#camera[open]{display:flex;flex-direction:column;gap:10px}
+#camera button{width:auto;margin:0;padding:12px 16px;background:#254641;white-space:nowrap}
+#camera .bar{display:flex;align-items:center;gap:10px;justify-content:space-between}
+#camera h2{font-size:16px;margin:0}
+#camera #done{color:#16342d;background:#ffca71}
+#preview{position:relative;flex:1;min-height:130px;background:#03110f;overflow:hidden;border-radius:12px}
+#preview>*{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+#camera p{text-align:center;margin:0;font-size:13px;line-height:1.5}
+#camera #state{color:#ffdb97;font-size:17px;font-weight:bold}
+#controls{display:flex;gap:10px;justify-content:center}
+#progress{height:5px;background:#294741;border-radius:5px;overflow:hidden}
+#progress div{background:#68efbe;height:100%;width:0;transition:width .1s}
+#camera #sound{font-size:13px;padding:10px}
+@media(orientation:landscape) and (max-height:540px){
+ #camera[open]{display:grid;grid-template-columns:minmax(0,1fr) 214px;grid-template-rows:auto 1fr auto auto auto;gap:8px}
+ #preview{grid-row:1/6;grid-column:1}
+ #camera .bar{flex-wrap:wrap;gap:6px}
+ #camera #state{align-self:center}
+ #controls button{font-size:14px;padding:11px}
+}
 </style>
 <header><img src="icon-180.png" width="36" alt="">本のスキャナ<small id="status">オフライン準備中</small></header>
 <section><h1>本を撮って、PDFに。</h1><p>ページ全体が入るように撮影してください。<br>画像はこの端末内だけで処理します。</p>
-<label>◎　カメラで撮影<input hidden type="file" accept="image/*" capture="environment"></label>
-<label>写真から追加<input hidden type="file" accept="image/*" multiple></label></section>
+<button id="auto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5Q7 3 12 6Q17 3 22 5V20Q17 18 12 21Q7 18 2 20ZM12 6V21"/></svg>見開きを自動撮影</button>
+<div class="sources"><label>手動で撮影<input hidden type="file" accept="image/*" capture="environment"></label>
+<label>写真から追加<input hidden type="file" accept="image/*" multiple></label></div></section>
+<dialog id="camera" aria-label="見開きの自動撮影">
+<div class="bar"><h2>自動撮影　<span id="shots">0枚</span></h2><button id="sound" aria-pressed="true">音あり</button><button id="done">完了</button></div>
+<div id="preview"><video muted autoplay playsinline></video><canvas aria-hidden="true"></canvas></div>
+<p id="state" role="status"></p>
+<div id="progress"><div></div></div>
+<p id="tip">中央の線に本の折り目を合わせてください。<br>暗めの無地の台の上で、四辺に余白を残します。</p>
+<div id="controls"><button id="pause">一時停止</button><button id="snap">今すぐ撮影</button></div>
+</dialog>
 <h2 id="count"></h2><main></main>
 <p id="note" role="status"></p>
 <footer><button id="save" disabled>PDFを作成して保存</button></footer>
@@ -44,6 +78,6 @@ dialog button{width:100%;margin-top:12px}
 <p id="result" role="status"></p>
 <button id="close">ページ一覧に戻る</button>
 </dialog>
-<script src="pdf-lib.min.js"></script><script src="app.js"></script></html>
+<script src="pdf-lib.min.js"></script><script src="app.js"></script><script src="camera.js"></script></html>
 
 
