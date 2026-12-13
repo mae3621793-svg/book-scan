@@ -1,4 +1,4 @@
-const files=["index.html","app.js","camera.js","manifest.webmanifest","icon-180.png","icon-192.png","icon-512.png","pdf-lib.min.js"], version="f4e987f1e132bd625616375d087848d39e33e2ce09e3f39dde81988a0b696726"
+const files=["index.html","app.js","camera.js","manifest.webmanifest","icon-180.png","icon-192.png","icon-512.png","pdf-lib.min.js"], version="25c6dd04d473dbb0b01e0aaa07dfe84e86e8d0a928ea41346ec14d303821ae34"
 const prefix=self.registration.scope+'book-'
 const name=prefix+version
 self.oninstall=e=>e.waitUntil((async()=>{

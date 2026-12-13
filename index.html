@@ -12,8 +12,23 @@ h1{font-size:25px;margin:0}p{font-size:13px;line-height:1.7}
 button,label{font:inherit;font-weight:600;border:0;padding:14px;border-radius:13px;display:block;text-align:center;background:#124840;color:white;cursor:pointer}
 label{background:#ffca71;color:#233d33;margin-top:20px}label+label{background:#ffffff14;color:white;margin-top:10px}
 h2{font-size:17px}article{background:white;border-radius:14px;padding:8px;margin-bottom:8px}
-article img{width:60px;height:80px;object-fit:contain;margin-right:auto}
+article img{width:70px;height:54px;object-fit:contain}
 article button{padding:10px;background:#edf3ef;color:inherit;font-size:15px}
+article .thumb{margin-right:auto;display:grid;justify-items:center;gap:3px;background:transparent;padding:0;font-size:12px}
+article .thumb span{border-bottom:1px solid #a6c1b9}
+@media(max-width:370px){article{gap:5px}article button{padding:10px 7px;font-size:14px}article img{width:56px}}
+#format{padding:14px 16px;border:1px solid #cbd9cf;background:white;border-radius:16px;margin-bottom:18px}
+#format label,#editor label{background:none;color:inherit;padding:0;margin:0;text-align:left;font-size:14px}
+#order{width:100%;font:inherit;color:#124840;background:#eff4f2;padding:10px;border:none;border-radius:8px;margin:8px 0}
+#format p{margin:0;font-size:12px}
+#editor{width:min(96%,700px);padding:18px}
+#splitPhoto{display:block;max-width:100%;max-height:45vh;max-height:45dvh;margin:0 auto 12px}
+#editor label{display:flex;align-items:center;gap:8px;margin:10px 0}
+#editor input{accent-color:#124840}
+#divide{width:20px;height:20px}
+#cut{width:100%;margin:0;height:36px}
+#editor .actions{display:flex;gap:10px}
+#back{background:#eff4f2;color:#124840}
 button:disabled{opacity:.4}footer{position:sticky;bottom:0;padding:15px 0;background:#f5f4ee}[hidden]{display:none}footer button{flex:1}
 #note{text-align:center;color:#546964}body.busy label{pointer-events:none;opacity:.5}
 dialog{color:inherit;background:#fff;border:0;border-radius:20px;padding:22px;width:min(92%,420px);max-height:90vh;overflow:auto}
@@ -70,11 +85,30 @@ dialog button{width:100%;margin-top:12px}
 <div class="orientation"><button id="landscape">横向き</button><button id="flip" hidden>上下反転</button></div>
 <p id="state" role="status"></p>
 <div id="progress"><div></div></div>
-<p id="tip">中央の線に本の折り目を合わせてください。<br>暗めの無地の台の上で、四辺に余白を残します。</p>
+<p id="tip">折り目を点線に合わせ、上下に台が見えるようにします。<br>撮影後にページをめくり、静止してください。</p>
 <div id="controls"><button id="pause">一時停止</button><button id="snap">今すぐ撮影</button></div>
 </div>
 </dialog>
+<div id="format">
+<label for="order">見開きの保存方法</label>
+<select id="order">
+<option value="rtl">左右に分割　右 → 左（縦書き）</option>
+<option value="ltr">左右に分割　左 → 右（横書き）</option>
+<option value="whole">見開きのまま保存</option>
+</select>
+<p id="formatHint">写真をタップすると、分割位置を調整できます。</p>
+</div>
 <h2 id="count"></h2><main></main>
+<dialog id="editor" aria-labelledby="editTitle">
+<h2 id="editTitle">分割位置を確認</h2>
+<canvas id="splitPhoto" aria-label="分割位置のプレビュー"></canvas>
+<label><input id="divide" type="checkbox">この写真を左右に分割する</label>
+<div id="fine">
+<label for="cut">線を折り目に合わせてください</label>
+<input type="range" id="cut" min="20" max="80" step="0.1">
+</div>
+<div class="actions"><button id="back">キャンセル</button><button id="apply">決定</button></div>
+</dialog>
 <p id="note" role="status"></p>
 <footer><button id="save" disabled>PDFを作成して保存</button></footer>
 <dialog id="export" aria-labelledby="title">

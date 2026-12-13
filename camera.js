@@ -1,66 +1,141 @@
-// Work on a small greyscale copy. The guides never touch the captured photo.
-function findSpread(gray,w,h){
-  const at=(x,y)=>gray[Math.round(y)*w+Math.round(x)]
-  const median=a=>a.sort((a,b)=>a-b)[a.length>>1]
-  // Scan in from the background. Require a sustained rise into the paper,
-  // with visible background on each side, rather than just a text stroke.
-  function edge(length,pixel){
-    const pad=Math.max(4,Math.round(length*.025))
-    let base=0
-    for(let j=0;j<pad;j++)base+=pixel(j)/pad
-    for(let i=pad;i<length*.41;i++){
-      const paper=(pixel(i)+pixel(i+1)+pixel(i+2)+pixel(i+3))/4
-      if(paper>100 && paper>base+24 && paper>pixel(i-3)+14)return i+1
+// All distances are in the small, correctly oriented analysis frame.
+function luminance(ctx,w,h){
+  const data=ctx.getImageData(0,0,w,h).data
+  const gray=new Uint8Array(w*h)
+  for(let i=0;i<gray.length;i++)gray[i]=(data[i*4]+2*data[i*4+1]+data[i*4+2])>>2
+  return gray
+}
+
+function median(values){
+  return values.sort((a,b)=>a-b)[values.length>>1]
+}
+
+// Score both a dark trough and a persistent light/dark transition.
+// A lit gutter can be brighter than one of its pages.
+function findFold(gray,w,h){
+  if(w<48||h<48)return null
+  const reach=Math.min(h*.26,w*.145)
+  const side=Math.max(5,Math.round(w*.038))
+  const near=Math.max(2,Math.round(w*.012))
+  let best=null,score=0
+  for(const slope of [0,-.03,.03,-.06,.06]){
+    for(let x=Math.round(w*.38);x<=w*.62;x++){
+      let trough=0,rise=0,fall=0,deep=0,up=0,down=0
+      for(let i=-12;i<=12;i++){
+        const dy=reach*i/12
+        const p=Math.round(h/2+dy)*w+Math.round(x+dy*slope)
+        const a=(gray[p-side]+gray[p-side-1]+gray[p-side+1])/3
+        const b=(gray[p+side]+gray[p+side-1]+gray[p+side+1])/3
+        const dip=Math.min(a,b)-gray[p]
+        const step=gray[p+near]-gray[p-near]
+        if(dip>10){deep++;trough+=Math.min(65,dip)}
+        if(step>16 && b-a>25){up++;rise+=Math.min(54,step)}
+        if(step< -16 && a-b>25){down++;fall+=Math.min(54,-step)}
+      }
+      const strength=Math.max(deep>=17?trough:0,up>=18?rise:0,down>=18?fall:0)
+      const rank=strength*(1-Math.abs(x/w-.5)*2-Math.abs(slope))
+      if(rank>score){
+        score=rank
+        // On a sloping transition, place the seam towards its lit lip.
+        const offset=strength===trough?0:Math.round(near*.65)*Math.sign(rise-fall)
+        best={x:x+offset,slope}
+      }
     }
-    return null
   }
-  function bounds(length,t0,t1,sample){
-    const first=[],last=[]
-    for(let line=0;line<19;line++){
-      const t=t0+(t1-t0)*line/18
-      const a=edge(length,i=>sample(i,t))
-      const b=edge(length,i=>sample(length-1-i,t))
-      if(a!==null)first.push(a)
-      if(b!==null)last.push(length-1-b)
+  return best
+}
+
+// Return the position of the first sustained transition from the table to paper.
+function paperEdge(gray,origin,stride,pad,limit){
+  let base=0
+  for(let i=0;i<pad;i++)base+=gray[origin+i*stride]/pad
+  for(let i=pad;i<limit;i++){
+    const j=origin+i*stride
+    const paper=(gray[j]+gray[j+stride]+gray[j+stride*2])/3
+    if(paper>100 && paper>base+20 && paper>gray[j-2*stride]+14 && gray[j]>base+12)return i
+  }
+  return null
+}
+
+// A hand can hide part of a side. Use the most consistent edge across rows
+// above and below the hand instead of relying on the middle of the picture.
+function sideEdge(gray,w,h,fold,right){
+  const candidates=[]
+  const span=Math.min(h*.32,w*.17)
+  const dir=right?-1:1
+  const pad=Math.max(3,Math.ceil(.02*w))
+  for(let i=-16;i<=16;i++){
+    const y=Math.round(h/2+span*i/16)
+    const origin=y*w+(right?w-1:0)
+    const max=Math.round((right?w-fold:fold)-w*.195)
+    const edge=paperEdge(gray,origin,dir,pad,max)
+    if(edge!==null)candidates.push(right?w-1-edge:edge)
+  }
+  let group=[]
+  for(const x of candidates){
+    const nearby=candidates.filter(other=>Math.abs(x-other)<w*.035)
+    if(nearby.length>group.length)group=nearby
+  }
+  return group.length>=12?median(group):null
+}
+
+// Each half must have an identifiable background strip above AND below it.
+// Do not reuse an old boundary or infer a missing edge from the opposite page.
+function horizontalEdge(gray,w,h,outer,fold,bottom){
+  const pad=Math.max(4,Math.ceil(h*.03))
+  const depths=[]
+  const stride=bottom?-w:w
+  for(let i=0;i<17;i++){
+    const x=Math.round(outer+(fold-outer)*(.075+.052*i))
+    const origin=(bottom?h-1:0)*w+x
+    const d=paperEdge(gray,origin,stride,pad,h*.43)
+    // Never accept an edge touching the outside of the image. Inspect the
+    // margin between the detected boundary and the sensor border as well.
+    if(d===null)return null
+    const inside=(gray[origin+(d+1)*stride]+gray[origin+(d+2)*stride])/2
+    if(gray[origin]+12>=inside)return null
+    depths.push(d)
+  }
+  const first=median(depths.slice(0,4)),last=median(depths.slice(-4))
+  if(Math.abs(last-first)>h*.13)return null
+  for(let i=0;i<depths.length;i++){
+    if(Math.abs(depths[i]-(first+(last-first)*i/16))>h*.065)return null
+  }
+  return depths
+}
+
+function inspectSpread(gray,w,h){
+  const spine=findFold(gray,w,h)
+  if(!spine)return {hint:'折り目を中央の点線に合わせます'}
+  const fold=spine.x
+  const l=sideEdge(gray,w,h,fold,false),r=sideEdge(gray,w,h,fold,true)
+  if(l===null||r===null||r-l<w*.48||Math.abs((l+r)/2-fold)>(r-l)*.105)
+    return {spine,hint:'本の左右に余白を入れてください'}
+  const edges=[]
+  for(const bottom of [false,true]){
+    const left=horizontalEdge(gray,w,h,l,fold,bottom)
+    const right=horizontalEdge(gray,w,h,r,fold,bottom)
+    const hint=bottom?'本の下端と台が見えるまで離してください':'本の上端と台が見えるまで離してください'
+    if(!left||!right)return {spine,hint}
+    // Check the two outer corners and the gap between scan lines, too.
+    const edgeY=bottom?h-1:0
+    const gap=Math.max(3,Math.floor(h*.025))
+    let run=0
+    for(let x=l+1;x<r;x++){
+      const y=bottom?edgeY-gap:gap
+      if(gray[edgeY*w+x]>135 || gray[y*w+x]>135)run++
+      else run=0
+      if(run>=3)return {spine,hint}
     }
-    function consensus(values){
-      const center=median(values)
-      if(values.filter(v=>Math.abs(v-center)<length*.045).length<12)return null
-      return center
-    }
-    const lo=consensus(first),hi=consensus(last)
-    if(lo===null||hi===null)return null
-    return [lo,hi]
+    const depths=left.concat(right)
+    if(Math.max(...depths)-Math.min(...depths)>h*.16)return {spine,hint:'カメラを本と平行にしてください'}
+    edges.push(Math.min(...depths))
   }
-  const sides=bounds(w,h*.40,h*.60,at) // sample only the central band
-  if(!sides)return null
-  const [l,r]=sides,bw=r-l
-  if(bw<w*.55)return null
-  const ends=bounds(h,l+bw*.12,r-bw*.12,(y,x)=>at(x,y))
-  if(!ends)return null
-  const [t,b]=ends,bh=b-t
-  if(bw/bh<1.04||bw/bh>2.3||bh<h*.22)return null
-  // Verify that outer corners have not left the frame, including tilted books.
-  const full=bounds(w,t+bh*.08,b-bh*.08,at)
-  if(!full||Math.abs(full[0]-l)+Math.abs(full[1]-r)>w*.05)return null
-  for(const x of [l+bw*.09,r-bw*.09]){
-    if(at(x,1)>at(x,t+bh*.05)-16||at(x,h-2)>at(x,b-bh*.05)-16)return null
-  }
-  // The gutter casts a vertical shadow between two lighter page interiors.
-  const mid=(l+r)/2
-  let best=0,fold=null
-  for(let x=Math.round(mid-bw*.065);x<=mid+bw*.065;x++){
-    let votes=0,score=0
-    for(let i=0;i<24;i++){
-      const y=t+bh*(.08+.84*i/23)
-      const flank=d=>(at(x+d*bw*.04,y)+at(x+d*bw*.06,y)+at(x+d*bw*.08,y))/3
-      const contrast=Math.min(flank(-1),flank(1))-at(x,y)
-      if(contrast>9){votes++;score+=Math.min(contrast,60)}
-    }
-    if(votes>=14&&score>best){best=score;fold=x}
-  }
-  if(fold===null)return null
-  return {l,r,t,b,fold,centered:Math.abs(fold-w/2)<=w*.05}
+  const t=edges[0],b=h-1-edges[1]
+  const aspect=(r-l)/(b-t)
+  if(aspect<1.01||aspect>2.3||b-t<h*.22)return {spine,hint:'見開き全体を映してください'}
+  const box={l,r,t,b,fold,slope:spine.slope,centered:Math.abs(fold-w/2)<=w*.05}
+  return {spine,box,hint:'折り目を中央の点線に合わせます'}
 }
 
 function difference(a,b){
@@ -70,21 +145,35 @@ function difference(a,b){
   return sum/a.length
 }
 
-// Compare the printed areas in page-relative coordinates, excluding the rim.
-function pagePrint(gray,w,box){
-  const {l,r,t,b}=box
+// Look for a page crossing the reading area. A slow turn can have little
+// frame-to-frame motion, so also compare with the frame at capture time.
+function readingArea(gray,w,h,box){
+  const {l,r,t,b,fold}=box
   const cells=[]
-  for(let y=0;y<32;y++)for(let x=0;x<48;x++){
-    let sum=0
-    for(let j=0;j<3;j++)for(let i=0;i<3;i++){
-      const px=Math.round(l+(r-l)*(.08+.84*(x+i/3)/48))
-      const py=Math.round(t+(b-t)*(.09+.82*(y+j/3)/32))
-      sum+=gray[py*w+px]
+  for(let row=0;row<32;row++){
+    const y=Math.round(t+(b-t)*(.13+.74*row/31))
+    for(const outer of [l,r]){
+      for(let col=0;col<24;col++){
+        const x=Math.round(fold+(outer-fold)*(.09+.70*col/23))
+        const p=y*w+x
+        cells.push((2*gray[p]+gray[p-w]+gray[p+w]+gray[p-1]+gray[p+1])/6)
+      }
     }
-    cells.push(sum/9)
   }
   const mean=cells.reduce((a,b)=>a+b,0)/cells.length
   return cells.map(c=>c-mean)
+}
+
+function updateTurn(s,frame,current){
+  if(!s.lastBox||s.moved)return
+  // A rotation can change the dimensions while the camera stays open.
+  // Never apply stale pixel coordinates to a new frame size.
+  const sameSize=frame.w===s.lastWidth&&frame.h===s.lastHeight
+  const sample=sameSize?readingArea(frame.gray,frame.w,frame.h,s.lastBox):current
+  if(!sample)return
+  const delta=difference(s.print,sample)
+  if(delta>13 || (delta>6 && s.lastDelta>6))s.moved=true
+  s.lastDelta=delta
 }
 
 ;(()=>{
@@ -169,7 +258,7 @@ function pagePrint(gray,w,box){
     target.drawImage(video,-w/2,-h/2,w,h)
     target.restore()
   }
-  function draw(w,h,box,ready){
+  function draw(w,h,box,spine,ready){
     const scale=4
     if(overlay.width!==w*scale||overlay.height!==h*scale){
       overlay.width=w*scale
@@ -188,12 +277,19 @@ function pagePrint(gray,w,box){
     pen.moveTo(w/2,0)
     pen.lineTo(w/2,h)
     pen.stroke()
-    if(box){
+    if(spine){
       pen.setLineDash([])
       pen.fillStyle=pen.strokeStyle
-      for(const y of [box.t,box.b]){
+      const top=box?.t??h*.16,bottom=box?.b??h*.84
+      const xAt=y=>spine.x+(y-h/2)*spine.slope
+      pen.lineWidth=.75
+      pen.beginPath()
+      pen.moveTo(xAt(top),top)
+      pen.lineTo(xAt(bottom),bottom)
+      pen.stroke()
+      for(const y of [top,bottom]){
         pen.beginPath()
-        pen.arc(box.fold,y,2.6,0,2*Math.PI)
+        pen.arc(xAt(y),y,2.6,0,2*Math.PI)
         pen.fill()
       }
     }
@@ -213,10 +309,8 @@ function pagePrint(gray,w,box){
       s.previous=null
     }
     project(ctx,s.rotation)
-    const data=ctx.getImageData(0,0,w,h).data
-    const gray=new Uint8Array(w*h)
-    for(let i=0;i<gray.length;i++)gray[i]=(data[i*4]+2*data[i*4+1]+data[i*4+2])>>2
-    return {gray,w,h,width,height,rotation:s.rotation,box:findSpread(gray,w,h)}
+    const gray=luminance(ctx,w,h)
+    return {gray,w,h,width,height,rotation:s.rotation,...inspectSpread(gray,w,h)}
   }
   function tick(s){
     if(s!==session||s.taking)return
@@ -224,26 +318,24 @@ function pagePrint(gray,w,box){
     if(!frame){reset(s);return}
     const {gray,w,h,box}=frame
     const now=performance.now()
-    const motion=difference(gray,s.previous)
-    s.previous=gray
+    // Exclude hands at the outer edges from the stillness check.
+    const sample=box?readingArea(gray,w,h,box):null
+    const motion=difference(sample,s.previous)
+    s.previous=sample
     const ready=box?.centered&&!s.paused
-    draw(w,h,box,ready)
+    draw(w,h,box,frame.spine,ready)
+    if(s.locked)updateTurn(s,frame,sample)
     if(s.paused){message('自動撮影を一時停止中');return}
-    if(s.locked && Number.isFinite(motion) && motion>9)s.moved=true
     if(now<s.until)return
-    if(!ready||motion>5||difference(gray,s.anchor)>7)reset(s)
-    if(s.locked){
-      // Re-arm only after movement followed by a different, stable spread.
-      if(!s.moved||!ready||motion>5||
-         (s.print&&difference(s.print,pagePrint(gray,w,box))<7)){
-        message('撮影済みです。次のページを開いてください')
-        return
-      }
+    if(!ready||motion>6||difference(sample,s.anchor)>8)reset(s)
+    if(!ready){message(frame.hint);return}
+    if(s.locked && (!s.moved || difference(s.print,sample)<5)){
+      reset(s)
+      message('撮影済みです。次のページを開いてください')
+      return
     }
-    if(!box){message('見開き全体を映してください');return}
-    if(!box.centered){message('折り目を中央の点線に合わせます');return}
-    if(motion>5){message('そのまま静止してください');return}
-    if(!s.anchor){s.anchor=gray;s.since=now}
+    if(motion>6){message('そのまま静止してください');return}
+    if(!s.anchor){s.anchor=sample;s.since=now}
     const elapsed=now-s.since
     message('そのまま静止してください',elapsed/hold)
     if(elapsed>=hold)capture(s,frame)
@@ -277,11 +369,15 @@ function pagePrint(gray,w,box){
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.94))
       if(session!==s)return
       if(!blob)throw new Error('No image')
-      pages.push({blob,url:URL.createObjectURL(blob),angle:0})
+      appendPhoto(blob,true,frame.spine?frame.spine.x/frame.w:.5)
       el('shots').textContent=++s.count+'枚'
+      s.lastBox=frame.box??{l:frame.w*.12,r:frame.w*.88,t:frame.h*.1,b:frame.h*.9,fold:frame.w*.5}
+      s.lastWidth=frame.w
+      s.lastHeight=frame.h
       s.locked=true
       s.moved=false
-      s.print=frame.box?pagePrint(frame.gray,frame.w,frame.box):null
+      s.lastDelta=0
+      s.print=readingArea(frame.gray,frame.w,frame.h,s.lastBox)
       message(s.count+'枚目を撮影しました',1)
       try{chime()}catch{}
     }catch{
@@ -362,3 +458,4 @@ function pagePrint(gray,w,box){
   })
   window.addEventListener('pagehide',()=>finish())
 })()
+
