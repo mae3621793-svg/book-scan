@@ -90,6 +90,8 @@ function pagePrint(gray,w,box){
 ;(()=>{
   const el=id=>document.getElementById(id)
   const camera=el('camera'),video=camera.querySelector('video')
+  const finder=el('viewfinder'),viewport=el('preview')
+  const landscape=el('landscape'),flip=el('flip')
   const overlay=camera.querySelector('canvas'),pen=overlay.getContext('2d')
   const preview=document.createElement('canvas')
   const ctx=preview.getContext('2d',{willReadFrequently:true})
@@ -104,6 +106,68 @@ function pagePrint(gray,w,box){
   function reset(s){
     s.anchor=null
     s.since=0
+  }
+  // The display can rotate before the video track, or stay locked in portrait.
+  // In locked mode rotate the entire UI and counter-rotate the incoming pixels.
+  function layout(){
+    const s=session
+    if(!s||!camera.open)return
+    const width=camera.clientWidth,height=camera.clientHeight
+    const nativeWide=width>height
+    if(nativeWide)s.forced=false
+    const turn=s.forced?(s.reverse?-90:90):0
+    const wide=nativeWide||s.forced
+    const angle=Number(window.orientation ?? screen.orientation?.angle ?? 90)
+    const direction=turn||(angle===-90||angle===270?-90:90)
+    const sideways=wide && video.videoHeight>video.videoWidth
+    const rotation=(sideways?-direction:0)+(s.inverted?180:0)
+    const key=[width,height,video.videoWidth,video.videoHeight,turn,rotation].join('/')
+    if(key!==s.geometry){
+      s.geometry=key
+      s.rotation=rotation
+      reset(s)
+      s.previous=null
+      s.until=performance.now()+300
+      finder.style.width=(turn?height:width)+'px'
+      finder.style.height=(turn?width:height)+'px'
+      finder.style.setProperty('--turn',turn+'deg')
+      finder.classList.toggle('wide',wide)
+      finder.classList.toggle('compact',wide&&Math.min(width,height)<310)
+      landscape.hidden=nativeWide
+      landscape.textContent=turn?'縦に戻す':'横向き'
+      flip.hidden=!wide
+      flip.textContent=turn?'左右切替':'上下反転'
+      video.style.setProperty('--rotation',rotation+'deg')
+      pen.clearRect(0,0,overlay.width,overlay.height)
+    }
+    const vw=sideways?viewport.clientHeight+'px':'100%'
+    const vh=sideways?viewport.clientWidth+'px':'100%'
+    if(video.style.width!==vw)video.style.width=vw
+    if(video.style.height!==vh)video.style.height=vh
+  }
+  landscape.onclick=()=>{
+    session.forced=!session.forced
+    session.reverse=session.inverted=false
+    layout()
+  }
+  flip.onclick=()=>{
+    if(session.forced)session.reverse=!session.reverse
+    else session.inverted=!session.inverted
+    layout()
+  }
+  window.addEventListener('resize',layout)
+  window.addEventListener('orientationchange',layout)
+  video.addEventListener('resize',layout)
+  // Use the same transform for detection and high-resolution JPEG output.
+  function project(target,rotation){
+    const {width,height}=target.canvas
+    const swap=rotation%180!==0
+    target.save()
+    target.translate(width/2,height/2)
+    target.rotate(rotation*Math.PI/180)
+    const w=swap?height:width,h=swap?width:height
+    target.drawImage(video,-w/2,-h/2,w,h)
+    target.restore()
   }
   function draw(w,h,box,ready){
     const scale=4
@@ -135,20 +199,24 @@ function pagePrint(gray,w,box){
     }
   }
   function analyze(s){
+    layout()
     if(!video.videoWidth||!video.videoHeight||video.readyState<2)return null
-    const factor=256/Math.max(video.videoWidth,video.videoHeight)
-    const w=Math.round(video.videoWidth*factor),h=Math.round(video.videoHeight*factor)
+    const swap=s.rotation%180!==0
+    const width=swap?video.videoHeight:video.videoWidth
+    const height=swap?video.videoWidth:video.videoHeight
+    const factor=256/Math.max(width,height)
+    const w=Math.round(width*factor),h=Math.round(height*factor)
     if(w!==preview.width||h!==preview.height){
       preview.width=w
       preview.height=h
       reset(s)
       s.previous=null
     }
-    ctx.drawImage(video,0,0,w,h)
+    project(ctx,s.rotation)
     const data=ctx.getImageData(0,0,w,h).data
     const gray=new Uint8Array(w*h)
     for(let i=0;i<gray.length;i++)gray[i]=(data[i*4]+2*data[i*4+1]+data[i*4+2])>>2
-    return {gray,w,h,box:findSpread(gray,w,h)}
+    return {gray,w,h,width,height,rotation:s.rotation,box:findSpread(gray,w,h)}
   }
   function tick(s){
     if(s!==session||s.taking)return
@@ -161,7 +229,7 @@ function pagePrint(gray,w,box){
     const ready=box?.centered&&!s.paused
     draw(w,h,box,ready)
     if(s.paused){message('自動撮影を一時停止中');return}
-    if(s.locked && motion>9)s.moved=true
+    if(s.locked && Number.isFinite(motion) && motion>9)s.moved=true
     if(now<s.until)return
     if(!ready||motion>5||difference(gray,s.anchor)>7)reset(s)
     if(s.locked){
@@ -181,7 +249,7 @@ function pagePrint(gray,w,box){
     if(elapsed>=hold)capture(s,frame)
   }
   function controls(disabled){
-    pause.disabled=snap.disabled=disabled
+    landscape.disabled=flip.disabled=pause.disabled=snap.disabled=disabled
   }
   function chime(){
     if(!audio||sound.getAttribute('aria-pressed')!=='true')return
@@ -202,10 +270,10 @@ function pagePrint(gray,w,box){
     message('撮影中…',1)
     const canvas=document.createElement('canvas')
     try{
-      const scale=Math.min(1,2800/Math.max(video.videoWidth,video.videoHeight))
-      canvas.width=Math.round(video.videoWidth*scale)
-      canvas.height=Math.round(video.videoHeight*scale)
-      canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height)
+      const scale=Math.min(1,2800/Math.max(frame.width,frame.height))
+      canvas.width=Math.round(frame.width*scale)
+      canvas.height=Math.round(frame.height*scale)
+      project(canvas.getContext('2d'),frame.rotation)
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.94))
       if(session!==s)return
       if(!blob)throw new Error('No image')
@@ -245,13 +313,14 @@ function pagePrint(gray,w,box){
   }
   start.onclick=async()=>{
     if(session||document.body.classList.contains('busy'))return
-    const s=session={count:0,paused:false,taking:false,until:0}
+    const s=session={count:0,paused:false,taking:false,until:0,forced:false,reverse:false,inverted:false}
     el('shots').textContent='0枚'
     pause.textContent='一時停止'
     done.disabled=false
     controls(true)
     message('カメラを起動中…')
     camera.showModal()
+    layout()
     try{
       audio=new AudioContext()
       audio.resume().catch(()=>{})
