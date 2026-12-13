@@ -1,0 +1,28 @@
+<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#124840">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png">
+<title>本のスキャナ</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:24px 18px 60px;max-width:580px;background:#f5f4ee;color:#143e38;font:16px system-ui}
+header,article,footer{display:flex;align-items:center;gap:8px}header{font-weight:700}header img{border-radius:10px}
+small{margin-left:auto;font-size:11px;color:#526963}
+section{background:#124840;color:white;padding:25px 20px;margin:24px 0;border-radius:22px}
+h1{font-size:25px;margin:0}p{font-size:13px;line-height:1.7}
+button,label{font:inherit;font-weight:600;border:0;padding:14px;border-radius:13px;display:block;text-align:center;background:#124840;color:white;cursor:pointer}
+label{background:#ffca71;color:#233d33;margin-top:20px}label+label{background:#ffffff14;color:white;margin-top:10px}
+h2{font-size:17px}article{background:white;border-radius:14px;padding:8px;margin-bottom:8px}
+article img{width:60px;height:80px;object-fit:contain;margin-right:auto}
+article button{padding:10px;background:#edf3ef;color:inherit;font-size:15px}
+button:disabled{opacity:.4}footer{position:sticky;bottom:0;padding:15px 0;background:#f5f4ee}[hidden]{display:none}footer button{flex:1}
+#note{text-align:center;color:#546964}body.busy label{pointer-events:none;opacity:.5}
+</style>
+<header><img src="icon-180.png" width="36" alt="">本のスキャナ<small id="status">オフライン準備中</small></header>
+<section><h1>本を撮って、PDFに。</h1><p>ページ全体が入るように撮影してください。<br>画像はこの端末内だけで処理します。</p>
+<label>◎　カメラで撮影<input hidden type="file" accept="image/*" capture="environment"></label>
+<label>写真から追加<input hidden type="file" accept="image/*" multiple></label></section>
+<h2 id="count"></h2><main></main>
+<p id="note" role="status"></p>
+<footer><button id="share" hidden disabled>共有</button><button id="save" disabled>PDFを保存</button></footer>
+<script src="pdf-lib.min.js"></script><script src="app.js"></script></html>
+
