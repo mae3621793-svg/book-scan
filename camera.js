@@ -1,8 +1,14 @@
 // All distances are in the small, correctly oriented analysis frame.
-function luminance(ctx,w,h){
+function luminance(ctx,w,h,stand){
   const data=ctx.getImageData(0,0,w,h).data
   const gray=new Uint8Array(w*h)
-  for(let i=0;i<gray.length;i++)gray[i]=(data[i*4]+2*data[i*4+1]+data[i*4+2])>>2
+  for(let i=0;i<gray.length;i++){
+    const r=data[i*4],g=data[i*4+1],b=data[i*4+2]
+    gray[i]=(r+2*g+b)>>2
+    // A blue plastic rest can be nearly as bright as paper. Only use its
+    // colour at the lower boundary, never for the saved image or text.
+    if(stand && i>=w*h*.65 && b>r+17 && b>g+11)stand[i]=1
+  }
   return gray
 }
 
@@ -81,7 +87,7 @@ function sideEdge(gray,w,h,fold,right){
 
 // Each half must have an identifiable background strip above AND below it.
 // Do not reuse an old boundary or infer a missing edge from the opposite page.
-function horizontalEdge(gray,w,h,outer,fold,bottom){
+function horizontalEdge(gray,w,h,outer,fold,bottom,stand){
   const pad=Math.max(4,Math.ceil(h*.03))
   const depths=[]
   const stride=bottom?-w:w
@@ -98,13 +104,23 @@ function horizontalEdge(gray,w,h,outer,fold,bottom){
   }
   const first=median(depths.slice(0,4)),last=median(depths.slice(-4))
   if(Math.abs(last-first)>h*.13)return null
+  let clips=0
   for(let i=0;i<depths.length;i++){
-    if(Math.abs(depths[i]-(first+(last-first)*i/16))>h*.065)return null
+    const expected=first+(last-first)*i/16
+    const delta=depths[i]-expected
+    if(Math.abs(delta)<=h*.065)continue
+    // Narrow retaining tabs intrude INTO the bottom margin. Never excuse
+    // a missing edge or a boundary closer to the screen than expected.
+    if(!bottom||!stand||delta<0||delta>h*.16||i<2||i>14||++clips>3)return null
+    const x=Math.round(outer+(fold-outer)*(.075+.052*i))
+    const y=h-1-Math.round(expected+2)
+    if(!stand[y*w+x]&&!stand[y*w+x-1]&&!stand[y*w+x+1])return null
+    depths[i]=Math.round(expected)
   }
   return depths
 }
 
-function inspectSpread(gray,w,h){
+function inspectSpread(gray,w,h,stand){
   const spine=findFold(gray,w,h)
   if(!spine)return {hint:'折り目を中央の点線に合わせます'}
   const fold=spine.x
@@ -113,19 +129,24 @@ function inspectSpread(gray,w,h){
     return {spine,hint:'本の左右に余白を入れてください'}
   const edges=[]
   for(const bottom of [false,true]){
-    const left=horizontalEdge(gray,w,h,l,fold,bottom)
-    const right=horizontalEdge(gray,w,h,r,fold,bottom)
+    let boundary=gray
+    if(bottom&&stand){
+      boundary=gray.slice()
+      for(let i=Math.floor(w*h*.65);i<gray.length;i++)if(stand[i])boundary[i]=0
+    }
+    const left=horizontalEdge(boundary,w,h,l,fold,bottom,stand)
+    const right=horizontalEdge(boundary,w,h,r,fold,bottom,stand)
     const hint=bottom?'本の下端と台が見えるまで離してください':'本の上端と台が見えるまで離してください'
-    if(!left||!right)return {spine,hint}
+    if(!left||!right)return {spine,hint,missing:bottom?'bottom':'top'}
     // Check the two outer corners and the gap between scan lines, too.
     const edgeY=bottom?h-1:0
     const gap=Math.max(3,Math.floor(h*.025))
     let run=0
     for(let x=l+1;x<r;x++){
       const y=bottom?edgeY-gap:gap
-      if(gray[edgeY*w+x]>135 || gray[y*w+x]>135)run++
+      if(boundary[edgeY*w+x]>135 || boundary[y*w+x]>135)run++
       else run=0
-      if(run>=3)return {spine,hint}
+      if(run>=3)return {spine,hint,missing:bottom?'bottom':'top'}
     }
     const depths=left.concat(right)
     if(Math.max(...depths)-Math.min(...depths)>h*.16)return {spine,hint:'カメラを本と平行にしてください'}
@@ -203,8 +224,7 @@ function updateTurn(s,frame,current){
     if(!s||!camera.open)return
     const width=camera.clientWidth,height=camera.clientHeight
     const nativeWide=width>height
-    if(nativeWide)s.forced=false
-    const turn=s.forced?(s.reverse?-90:90):0
+    const turn=!nativeWide&&s.forced?(s.reverse?-90:90):0
     const wide=nativeWide||s.forced
     const angle=Number(window.orientation ?? screen.orientation?.angle ?? 90)
     const direction=turn||(angle===-90||angle===270?-90:90)
@@ -219,11 +239,12 @@ function updateTurn(s,frame,current){
       s.until=performance.now()+300
       finder.style.width=(turn?height:width)+'px'
       finder.style.height=(turn?width:height)+'px'
-      finder.style.setProperty('--turn',turn+'deg')
+      finder.style.left=finder.style.top=turn?'50%':'0'
+      finder.style.transform=turn?'translate(-50%,-50%) rotate('+turn+'deg)':'none'
       finder.classList.toggle('wide',wide)
       finder.classList.toggle('compact',wide&&Math.min(width,height)<310)
       landscape.hidden=nativeWide
-      landscape.textContent=turn?'縦に戻す':'横向き'
+      landscape.textContent=turn?'縦向き':'横向き'
       flip.hidden=!wide
       flip.textContent=turn?'左右切替':'上下反転'
       video.style.setProperty('--rotation',rotation+'deg')
@@ -240,7 +261,7 @@ function updateTurn(s,frame,current){
     layout()
   }
   flip.onclick=()=>{
-    if(session.forced)session.reverse=!session.reverse
+    if(session.forced&&camera.clientWidth<=camera.clientHeight)session.reverse=!session.reverse
     else session.inverted=!session.inverted
     layout()
   }
@@ -258,7 +279,7 @@ function updateTurn(s,frame,current){
     target.drawImage(video,-w/2,-h/2,w,h)
     target.restore()
   }
-  function draw(w,h,box,spine,ready){
+  function draw(w,h,box,spine,ready,missing){
     const scale=4
     if(overlay.width!==w*scale||overlay.height!==h*scale){
       overlay.width=w*scale
@@ -277,6 +298,18 @@ function updateTurn(s,frame,current){
     pen.moveTo(w/2,0)
     pen.lineTo(w/2,h)
     pen.stroke()
+    for(const edge of ['top','bottom']){
+      const y=h*(edge==='top' ? .07 : .93)
+      pen.save()
+      pen.strokeStyle=edge===missing?'#ff644d':'#ffffffc9'
+      pen.lineWidth=edge===missing ? 1.7 : .65
+      pen.setLineDash([5,3])
+      pen.beginPath()
+      pen.moveTo(0,y)
+      pen.lineTo(w,y)
+      pen.stroke()
+      pen.restore()
+    }
     if(spine){
       pen.setLineDash([])
       pen.fillStyle=pen.strokeStyle
@@ -309,8 +342,9 @@ function updateTurn(s,frame,current){
       s.previous=null
     }
     project(ctx,s.rotation)
-    const gray=luminance(ctx,w,h)
-    return {gray,w,h,width,height,rotation:s.rotation,...inspectSpread(gray,w,h)}
+    const stand=new Uint8Array(w*h)
+    const gray=luminance(ctx,w,h,stand)
+    return {gray,w,h,width,height,rotation:s.rotation,...inspectSpread(gray,w,h,stand)}
   }
   function tick(s){
     if(s!==session||s.taking)return
@@ -323,7 +357,7 @@ function updateTurn(s,frame,current){
     const motion=difference(sample,s.previous)
     s.previous=sample
     const ready=box?.centered&&!s.paused
-    draw(w,h,box,frame.spine,ready)
+    draw(w,h,box,frame.spine,ready,frame.missing)
     if(s.locked)updateTurn(s,frame,sample)
     if(s.paused){message('自動撮影を一時停止中');return}
     if(now<s.until)return
@@ -409,7 +443,7 @@ function updateTurn(s,frame,current){
   }
   start.onclick=async()=>{
     if(session||document.body.classList.contains('busy'))return
-    const s=session={count:0,paused:false,taking:false,until:0,forced:false,reverse:false,inverted:false}
+    const s=session={count:0,paused:false,taking:false,until:0,forced:true,reverse:false,inverted:false}
     el('shots').textContent='0枚'
     pause.textContent='一時停止'
     done.disabled=false
@@ -423,7 +457,7 @@ function updateTurn(s,frame,current){
     }catch{}
     try{
       const stream=await navigator.mediaDevices.getUserMedia({
-        audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160},aspectRatio:{ideal:4/3}}
+        audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1920},aspectRatio:{ideal:4/3}}
       })
       if(session!==s){stream.getTracks().forEach(track=>track.stop());return}
       s.stream=stream
@@ -458,4 +492,5 @@ function updateTurn(s,frame,current){
   })
   window.addEventListener('pagehide',()=>finish())
 })()
+
 
