@@ -29,7 +29,7 @@ function render(){
   if(recovery)recovery.hidden=true
   main.replaceChildren()
   document.querySelector('#count').textContent='写真 '+pages.length+'枚　→　PDF '+pageCount()+'ページ'
-  document.querySelector('#formatHint').textContent='一覧の判定をタップすると、紙面の枠と仕上がりを確認できます。'
+  document.querySelector('#formatHint').textContent=mode.value==='original'?'補正なしでは紙面の外側や指も残ります。':'湾曲補正・指消しは、一覧の判定をタップして確認・変更できます。'
   note.textContent=pages.length?'画面を閉じる前にPDFを保存してください。':'追加したページがここに表示されます。'
   pages.forEach((page,i)=>{
     const row=document.createElement('article')
@@ -85,9 +85,8 @@ function busy(value){
 }
 function appendPhoto(blob,image,frame=null,fromPDF=false){
   if(!blob)throw Error('画像の作成に失敗しました')
-  const state=Scan.initial(image,frame,0,true)
-  if(fromPDF&&image.width<=image.height)state.split=false
-  pages.push({blob,width:image.width,height:image.height,url:URL.createObjectURL(blob),angle:0,...state})
+  const state=Scan.initial(image,frame,0,true,{single:fromPDF&&image.width<=image.height})
+  pages.push({straighten:true,erase:true,blob,width:image.width,height:image.height,url:URL.createObjectURL(blob),angle:0,...state})
 }
 const sides=page=>splitting(page)?(order.value==='rtl'?[1,0]:[0,1]):[2]
 const sideName=['左','右','全体']
@@ -103,13 +102,21 @@ function turn(page,img){
  page.orientations??={}
  page.orientations[(angle+270)%360]={mesh:page.mesh,cut:page.cut,stats:page.stats,choices:page.choices}
  const old=page.orientations[angle],opposite=page.orientations[(angle+180)%360]
- if(old)Object.assign(page,old)
+ if(old){
+  Object.assign(page,old)
+  if(old.stale){
+   const rotated=Scan.sample(img,angle,1050)
+   try{page.stats=Scan.analyze(rotated,page.mesh,page)}finally{rotated.width=rotated.height=0}
+  }
+ }
  else if(opposite){
   const swap=a=>[a[1],a[0],a[2]]
   Object.assign(page,{mesh:opposite.mesh.slice().reverse().map(row=>row.slice().reverse().map(([x,y])=>[1-x,1-y])),
     cut:1-opposite.cut,stats:swap(opposite.stats),choices:swap(opposite.choices)})
+  const rotated=Scan.sample(img,angle,1050)
+  try{page.stats=Scan.analyze(rotated,page.mesh,page)}finally{rotated.width=rotated.height=0}
  }else{
-  const {mesh,cut,stats,choices}=Scan.initial(img,null,angle)
+  const {mesh,cut,stats,choices}=Scan.initial(img,null,angle,false,page)
   Object.assign(page,{mesh,cut,stats,choices})
  }
 }
@@ -121,9 +128,26 @@ async function editCut(page,img){
   const types=document.querySelector('#types'),results=document.querySelector('#editResults')
   const warning=document.querySelector('#frameNote'),apply=document.querySelector('#apply')
   const state={...page,mesh:page.mesh.map(row=>row.map(p=>p.slice())),choices:page.choices.slice()}
+  const straighten=document.querySelector('#straighten'),erase=document.querySelector('#erase')
+  if(straighten&&erase){
+   document.querySelector('#cleanup').hidden=mode.value==='original'
+   straighten.checked=page.straighten
+   erase.checked=page.erase
+   straighten.onchange=()=>{state.straighten=straighten.checked;refresh()}
+   erase.onchange=()=>{state.erase=erase.checked;refresh()}
+  }
   divide.checked=page.split
   divide.disabled=order.value==='whole'
   cut.value=String(page.cut*100)
+  // Reuse the exact same measurements for preview, classification and export.
+  const signature=()=>JSON.stringify([state.mesh,state.split,state.straighten,state.erase])
+  let analyzed=signature()
+  function measure(){
+    const key=signature()
+    if(key===analyzed)return
+    state.stats=Scan.analyze(base,state.mesh,state)
+    analyzed=key
+  }
   let drag=null
   function draw(){
     ctx.drawImage(base,0,0)
@@ -156,12 +180,13 @@ async function editCut(page,img){
   }
   function refresh(){
     draw()
+    for(const c of results.querySelectorAll('canvas'))c.width=c.height=0
     types.replaceChildren();results.replaceChildren()
     apply.disabled=false
     warning.textContent=''
     if(mode.value==='original'){warning.textContent='「補正なし」では分割位置だけを調整できます。';return}
     try{
-      state.stats=Scan.analyze(base,state.mesh)
+      measure()
       for(const i of sides(state)){
         const label=document.createElement('label'),select=document.createElement('select')
         label.append(sideName[i]+'ページ',select)
@@ -172,11 +197,12 @@ async function editCut(page,img){
         select.disabled=mode.value!=='auto'
         select.onchange=()=>{state.choices[i]=select.value;refresh()}
         types.append(label)
-        const out=Scan.flatten(input,state.mesh,i,650)
+        const out=Scan.flatten(input,state.mesh,i,650,state.stats[i])
         if(effective(state,i)==='text')Scan.enhance(out)
         results.append(out)
       }
-      warning.textContent=mode.value==='auto'?'仕上がり（保存順）':'一括設定を優先しています。個別変更には「自動」を選んでください。'
+      const removed=sides(state).filter(i=>state.stats[i].paper?.ranges?.length).map(i=>sideName[i])
+      warning.textContent=removed.length?'指消しの範囲を確認してください（'+removed.join('・')+'）。':mode.value==='auto'?'仕上がり（保存順）':'一括設定を優先しています。個別変更には「自動」を選んでください。'
     }catch{warning.textContent='枠が重なっています。位置を調整するか、枠を戻してください。';apply.disabled=true}
   }
   function pointer(e){
@@ -208,20 +234,30 @@ async function editCut(page,img){
    state.cut=target;draw()
   }
   cut.onchange=refresh
-  document.querySelector('#resetFrame').onclick=()=>{state.mesh=Scan.rectangle();state.cut=.5;cut.value='50';refresh()}
+  document.querySelector('#resetFrame').onclick=()=>{state.mesh=Scan.rectangle();state.cut=.5;if(straighten)state.straighten=straighten.checked=false;cut.value='50';refresh()}
   document.querySelector('#back').onclick=()=>editor.close()
   apply.onclick=()=>{
-    refresh()
     if(apply.disabled)return
+    try{measure()}catch{
+      if(mode.value!=='original'){refresh();return}
+      // A cut in original mode may cross a previously edited page frame.
+      state.mesh=Scan.rectangle(state.cut)
+      try{measure()}catch{warning.textContent='分割位置を変更できませんでした。';return}
+    }
     Object.assign(page,state)
-    if(page.orientations)delete page.orientations[(page.angle+180)%360]
+    if(page.orientations){
+      delete page.orientations[(page.angle+180)%360]
+      for(const other of Object.values(page.orientations))other.stale=true
+    }
     editor.close();render()
   }
   editor.onclose=()=>{
     base.width=base.height=photo.width=photo.height=0
+    for(const c of results.querySelectorAll('canvas'))c.width=c.height=0
     results.replaceChildren();types.replaceChildren()
     photo.onpointerdown=photo.onpointermove=photo.onpointerup=photo.onlostpointercapture=photo.onpointercancel=null
     divide.onchange=cut.oninput=cut.onchange=apply.onclick=document.querySelector('#resetFrame').onclick=null
+    if(straighten&&erase)straighten.onchange=erase.onchange=null
     editor.onclose=null
   }
   refresh();editor.showModal()
@@ -389,7 +425,7 @@ async function writePhoto(pdf,page,reader,status){
      status.stage='写真の読み込み'
      input??=await photoPixels(page,reduced)
      status.stage='紙面の補正'
-     c=Scan.flatten(input,page.mesh,side)
+     c=Scan.flatten(input,page.mesh,side,Infinity,page.stats[side])
      if(text)Scan.enhance(c)
      status.stage='画像の変換'
      const blob=await jpeg(c)

@@ -133,6 +133,7 @@ const Scan=(()=>{
   const fold=box?spine:trough||spine
   const split=!!(live||box||trough||(spine&&w>h*1.06))
   const cut=fold?fold.x/w:.5,mesh=rectangle(cut)
+  if(!split&&w<h*.96&&w>80)return {mesh:rectangle(),split:false,cut:.5}
   if(!box&&w>80&&h>80){
    const fit=paperFrame(g,w,h,stand,split?fold:null,rgb)
    if(fit)return {split,mesh:fit,cut:fit[1][2][0]}
@@ -163,31 +164,13 @@ const Scan=(()=>{
    const first=a.slice(0,4),last=a.slice(-4)
    return (mid(last.map(p=>p[0]))-mid(first.map(p=>p[0])))/(last[2][1]-first[2][1])
   })
-  const top=[],bottom=[]
-  for(let j=0;j<5;j++){
-   const x=j<2?l+(fold.x-l)*j/2:fold.x+(r-fold.x)*(j-2)/2
-   const ys=[[],[]]
-   for(let k=-5;k<=5;k++){
-    const col=Math.round(x+(j===0?9:j===4?-9:0)+k)
-    for(const b of [0,1]){
-     const dir=b?-w:w,origin=(b?h-1:0)*w+col
-     const d=paperEdge(g,origin,dir,2,Math.floor(.34*h))
-     if(d!=null&&g[origin+d*dir+2*dir]>135)ys[b].push(b?h-1-d:d)
-    }
-   }
-   top.push(ys[0].length>=5?mid(ys[0]):null)
-   bottom.push(ys[1].length>=5?mid(ys[1]):null)
-  }
-  for(let j=0;j<5;j++){
-   const edge=(vals,b)=>{
-    const outer=b?(box?.b??h):(box?.t??0),y=vals[j]
-    if(y===null||!box)return outer
-    return Math.abs(y-outer)<.11*h?y:outer
-   }
-   const a=clamp(edge(top,0)-1.5,h),b=clamp(edge(bottom,1)+1.5,h)
-   for(let row=0;row<3;row++){
-    const y=a+(b-a)*row/2
-    const x0=l-1.5+slopes[0]*(y-h*.5),x1=r+1.5+slopes[1]*(y-h*.5)
+  // Start from the full height of both leaves. The contour pass below
+  // measures each leaf independently and handles the curved ends.
+  const a=clamp((box?.t??0)-2,h),b=clamp((box?.b??h)+2,h)
+  for(let row=0;row<3;row++){
+   const y=a+(b-a)*row/2
+   const x0=l-1.5+slopes[0]*(y-h*.5),x1=r+1.5+slopes[1]*(y-h*.5)
+   for(let j=0;j<5;j++){
     const x=j<2?x0+(seam(y)-x0)*j/2:seam(y)+(x1-seam(y))*(j-2)/2
     mesh[row][j]=[clamp(x/w),y/h]
    }
@@ -204,24 +187,62 @@ const Scan=(()=>{
    return [channel(0),channel(1)]
   }
  }
- function flatten(input,mesh,side,max=Infinity){
+ function flatten(input,mesh,side,max=Infinity,profile=null){
   const {width:w,height:h,data:d}=input,at=map(mesh,side)
   const length=(a,b)=>Math.hypot((a[0]-b[0])*w,(a[1]-b[1])*h)
-  const width=length(at(0,.5),at(1,.5)),height=length(at(.5,0),at(.5,1))
+  let width=length(at(0,.5),at(1,.5)),height=length(at(.5,0),at(.5,1))
   if(width<1||height<1)throw Error('枠の幅を広げてください')
   for(let j=0;j<10;j++)for(let i=0;i<10;i++){
    const a=at(i/10,j/10),b=at((i+1)/10,j/10),c=at(i/10,(j+1)/10)
    if((b[0]-a[0])*(c[1]-a[1])<(b[1]-a[1])*(c[0]-a[0]))throw Error('枠が重なっています')
   }
+  const fit=profile?.paper
+  if(fit){
+   width*=1-Paper.at(fit.l,.5)-Paper.at(fit.r,.5)
+   height*=1-Paper.at(fit.t,.5)-Paper.at(fit.b,.5)
+  }
   const k=Math.min(1,max/Math.max(width,height)),W=Math.max(1,Math.round(width*k)),H=Math.max(1,Math.round(height*k))
   const out=canvas(W,H),ctx=out.getContext('2d',{willReadFrequently:true})
   if(!ctx){out.width=out.height=0;throw Error('canvas')}
   const im=ctx.createImageData(W,H)
+  const top=new Float32Array(W),bottom=new Float32Array(W)
+  if(fit)for(let x=0;x<W;x++){
+   top[x]=Paper.at(fit.t,(x+.5)/W)
+   bottom[x]=1-Paper.at(fit.b,(x+.5)/W)
+  }
+  const cols=side===2?[0,2,4]:side===0?[0,1,2]:[2,3,4]
+  const point=(u,v,k)=>{
+   return curve(curve(mesh[0][cols[0]][k],mesh[0][cols[1]][k],mesh[0][cols[2]][k],u),
+    curve(mesh[1][cols[0]][k],mesh[1][cols[1]][k],mesh[1][cols[2]][k],u),
+    curve(mesh[2][cols[0]][k],mesh[2][cols[1]][k],mesh[2][cols[2]][k],u),v)
+  }
   for(let y=0;y<H;y++){
    const v=(y+.5)/H,a=at(0,v),b=at(.5,v),c=at(1,v)
    for(let x=0;x<W;x++){
     const u=(x+.5)/W
-    const X=clamp(curve(a[0],b[0],c[0],u)*w-.5,w-1),Y=clamp(curve(a[1],b[1],c[1],u)*h-.5,h-1)
+    let X,Y
+    if(fit){
+     const t=top[x]+v*(bottom[x]-top[x])
+     if(t<0||t>1){
+      const o=(y*W+x)*4
+      im.data.fill(255,o,o+4)
+      continue
+     }
+     const l=fit.l[0]+t*(fit.l[1]-fit.l[0]),r=fit.r[0]+t*(fit.r[1]-fit.r[0])
+     const offset=fit.skew
+      ? (v-.5)*(fit.skew[0]+clamp((u-.27)/.46)*(fit.skew[1]-fit.skew[0]))
+      : 0
+     if(u+offset<0||u+offset>1){
+      const o=(y*W+x)*4
+      im.data.fill(255,o,o+4)
+      continue
+     }
+     const s=l+(u+offset)*(1-l-r)
+     X=point(s,t,0);Y=point(s,t,1)
+    }else{
+     X=curve(a[0],b[0],c[0],u);Y=curve(a[1],b[1],c[1],u)
+    }
+    X=clamp(X*w-.5,w-1);Y=clamp(Y*h-.5,h-1)
     const ix=X|0,iy=Y|0,f=X-ix,g=Y-iy
     const i=(iy*w+ix)*4,o=(y*W+x)*4,dx=ix<w-1?4:0,dy=iy<h-1?w*4:0
     for(let z=0;z<3;z++){
@@ -231,6 +252,7 @@ const Scan=(()=>{
     im.data[o+3]=255
    }
   }
+  if(fit)Paper.finish(im,profile)
   ctx.putImageData(im,0,0)
   return out
  }
@@ -326,26 +348,399 @@ const Scan=(()=>{
   }
   c.getContext('2d').putImageData(im,0,0)
  }
- function analyze(c,mesh){
+
+// Measure the residual shape of a single page in its own coordinate system.
+const Paper=(()=>{
+ const clip=(x,a,b)=>Math.min(b,Math.max(a,x))
+ const med=a=>a.sort((x,y)=>x-y)[a.length>>1]
+ const lerp=(a,b,t)=>a+t*(b-a)
+ function at(a,t){
+  const k=clip(t,0,1)*(a.length-1),i=Math.floor(k)
+  return lerp(a[i],a[Math.min(i+1,a.length-1)],k-i)
+ }
+ function line(pts,sep=.15){
+  const slopes=[]
+  for(const [x,y] of pts)for(const [a,b] of pts)if(a-x>sep)slopes.push((b-y)/(a-x))
+  const m=med(slopes)||0,c=med(pts.map(([x,y])=>y-m*x))||0
+  return t=>m*t+c
+ }
+ function fit({width:w,height:h,data:d}){
+  if(w<90||h<130||w>h*.96)return null
+  let colored=0,white=0
+  for(let y=0;y<h;y+=5)for(let x=0;x<w;x+=5){
+   const i=4*(y*w+x)
+   if(Math.abs(d[i]-d[i+2])>6)colored++
+   if(d[i+1]>155)white++
+  }
+  if(white*25<w*h*.44)return null
+  const gray=colored*25<w*h*.012
+  const lum=new Uint8Array(w*h),paper=new Uint8Array(w*h)
+  for(let k=0;k<w*h;k++){
+   const i=k*4,r=d[i],g=d[i+1],b=d[i+2]
+   lum[k]=(r+2*g+b)>>2
+   paper[k]=gray?g>=244:g>143&&Math.abs(r-b)<38&&r-g<21&&b-g<15
+  }
+  // Require a vertical boundary to persist through several bands, so
+  // thumbs, book corners, and individual printed characters cannot set it.
+  function side(right){
+   const pts=[]
+   for(let k=0;k<15;k++){
+    const t=.15+k*.05,cy=Math.round(t*h)
+    let depth=0,run=0
+    for(let a=0;a<w*.21;a++){
+     const x=right?w-1-a:a
+     let count=0
+     for(let j=-10;j<=10;j++)count+=paper[(cy+Math.round(j*h*.004))*w+x]
+     if(count>=12){
+      if(++run>=(depth? w*(gray ? .072 : .036) : w*.01))break
+     }else {depth=a+1;run=0}
+    }
+    if(depth<w*.202)pts.push([t,depth])
+   }
+   if(pts.length<8)return [0,0]
+   const f=line(pts)
+   if(Math.abs(f(1)-f(0))>w*.13||pts.filter(([t,x])=>Math.abs(f(t)-x)<w*.015).length<8)return [0,0]
+   return [0,1].map(t=>clip((f(t)+(f(.5)>0?3:0))/w,0,.21))
+  }
+  const l=side(false),r=side(true)
+  // The binding can show through as a narrow dark seam with another leaf
+  // visible beyond it. Require a line through most of the height.
+  function binding(right,ends){
+   if(Math.max(...ends)>.02)return
+   const pts=[]
+   for(let i=1;i<30;i++){
+    const y=i/30,base=Math.floor(y*h)*w+(right?w-1:0),s=right?-1:1
+    let peak=0,pos
+    for(let j=0;j<w*.05;j++){
+     const p=base+s*j
+     const contrast=lum[p+s*5]-lum[p]
+     if(lum[p]<(gray?180:162)&&contrast>peak&&contrast>13){peak=contrast;pos=j}
+    }
+    if(peak)pts.push([y,pos])
+   }
+   if(pts.length<14)return
+   const f=line(pts)
+   const support=pts.filter(([t,x])=>Math.abs(f(t)-x)<w*.009)
+   if(support.length<14||support.at(-1)[0]-support[0][0]<.46)return
+   for(let i=0;i<2;i++)ends[i]=clip((f(i)+1)/w,ends[i],.064)
+  }
+  binding(false,l);binding(true,r)
+  function edge(bottom){
+   const a=[],n=64
+   for(let j=0;j<=n;j++){
+    const v=+bottom,u=clip(j/n,.025,.975),x=Math.round((w-1)*lerp(l[v],1-r[v],u))
+    let run=0,depth=0,dark=0,hit=0
+    for(let t=0;t<h*.205;t++){
+     const idx=(bottom?h-1-t:t)*w+x
+     let clean=0,shade=0
+     for(let k=-2;k<=2;k++){clean+=paper[idx+k];shade+=lum[idx+k]}
+     if(clean>=3)run++
+     else run=0
+     if(shade<5*171)dark++
+     else dark=0
+     if(dark>=3||(!gray&&t===0&&clean<=1))hit=1
+     if(hit&&run>=5){depth=t-4;break}
+     if(!hit&&(!gray||!bottom)&&t>=5)break
+    }
+    a.push(depth)
+   }
+   // A clipped edge can end at the frame. Follow its supported segment,
+   // ignoring isolated intrusions from hands or graphics near the margin.
+   const spans=[]
+   let start=0
+   for(let i=1;i<=n+1;i++){
+    if(i>n||!a[i]||!a[i-1]||Math.abs(a[i]-a[i-1])>h*.023){
+     if(i-start>=5)spans.push([start,i-1])
+     start=i
+    }
+   }
+   const [lo,hi]=spans.sort((u,v)=>(v[1]-v[0])-(u[1]-u[0]))[0]||[0,0]
+   if(hi-lo>=n*.36){
+    if(lo>5&&a[lo]<h*.025&&a[lo+5]>a[lo]+h*.006)a.fill(0,0,lo)
+    if(hi<n-5&&a[hi]<h*.025&&a[hi-5]>a[hi]+h*.006)a.fill(0,hi+1)
+   }
+   const count=a.filter(x=>x>0).length
+   // On existing white scans a sparse last row of print is not a page edge.
+   if(gray&&bottom&&hi-lo<n*.28)return Array(n+1).fill(0)
+   if(count<.32*n||gray&&Math.max(...a)-Math.min(...a.filter(Boolean))<h*.008&&med(a.slice())>h*.048)return Array(n+1).fill(0)
+   // Smooth a dense trace instead of forcing both leaves through one parabola.
+   const pts=a.map((y,i)=>[i/n,y]).filter(([x,y])=>y>0&&x>.03&&x<.97)
+   const b=[]
+   for(let i=0;i<=n;i++){
+    const t=i/n
+    let near=pts.filter(([x])=>Math.abs(x-t)<.072)
+    if(near.length<5)near=pts.slice().sort(([x],[y])=>Math.abs(x-t)-Math.abs(y-t)).slice(0,7)
+    const f=line(near,.04)
+    let value=med(near.map(([x,y])=>y+(t-x)*clip((f(1)-f(0)),-.55*h,.55*h)))
+    if(a[i]&&Math.abs(a[i]-value)<.009*h)value=Math.max(value,a[i])
+    b.push(clip(value,-.09*h,.20*h))
+   }
+   return b.map((v,i)=>{
+    const x=(b[Math.max(0,i-1)]+v*2+b[Math.min(n,i+1)])/4
+    return (x+3)/h
+   })
+  }
+  const t=edge(false),b=edge(true)
+  return {l,r,t,b,gray,manual:!t.some(Boolean)&&!b.some(Boolean)&&!l.some(Boolean)&&!r.some(Boolean)}
+ }
+ function blank(gray){return {manual:true,l:[0,0],r:[0,0],t:[0,0],b:[0,0],gray}}
+ // In a nearly empty margin thin stacks of underlying leaves leave a
+ // persistent shadow. Keep the margin if it contains dark print.
+ function stack(im,right,gray){
+  const {width:w,height:h,data:d}=im
+  const band=Math.floor(w*.115),hist=new Int32Array(band)
+  let extra=0,print=0,bright=0
+  for(let y=h*.063|0;y<h*.57;y++){
+   const p=(y*w+(right?w-1:0))*4+1,step=right?-4:4
+   const base=d[p+step*band]
+   if(base>155)bright++
+   for(let x=0;x<band;x++){
+    const v=d[p+step*x]
+    if(v<(gray?240:base-10))hist[x]++
+    if(v<(gray?155:Math.max(base-56,142)))print++
+   }
+  }
+  for(let j=0;j<band;j++)if(hist[j]>h*.054)extra=j+1
+  if(bright<h*.38||print>w*h*.0018||extra>w*.10||extra<w*.01)return 0
+  return Math.min(extra/w+.01,.098)
+ }
+ // Maximize the alignment of narrow strokes over many lines. Work on
+ // two halves independently to correct the fan shape of vertical type.
+ function columns(im){
+  const {data:d,width:w,height:h}=im
+  const shifts=[]
+  for(const center of [.27,.73]){
+   const marks=[]
+   for(let y=Math.round(h*.12);y<h*.88;y+=2){
+    for(let x=Math.floor(w*(center-.22));x<w*(center+.22);x++){
+     const k=4*(y*w+x)+1
+     if(d[k]<190&&Math.max(d[k-12],d[k+12])>d[k]+28)marks.push([x,y/h-.5])
+    }
+   }
+   if(marks.length<w*1.7){shifts.push(null);continue}
+   let best=0,offset=0,base=0
+   const sum=new Float32Array(w)
+   for(let i=-20;i<=20;i++){
+    sum.fill(0)
+    const shift=i*w*.002
+    for(const [x,t] of marks){
+     const u=x-t*shift,j=u|0
+     sum[j]+=1-(u-j)
+     sum[j+1]+=u-j
+    }
+    let energy=0
+    for(let x=2;x<w-2;x++){
+     const v=sum[x-2]+sum[x-1]+sum[x]+sum[x+1]+sum[x+2]
+     energy+=v*v
+    }
+    if(i===0)base=energy
+    if(energy>best){best=energy;offset=i*.002}
+   }
+   const score=best*w*.44/(25*marks.length**2)
+   shifts.push(score>1.38&&best>base*1.025&&Math.abs(offset)<.04?offset:0)
+  }
+  return [shifts[0]||0,shifts[1]||0]
+ }
+ // Find compact intrusions connected to the left or right margin.
+ // For previously binarized scans, the contour can have a white centre.
+ function fingers({width:w,height:h,data:d},gray,stacks){
+  const ranges=[]
+  for(const right of [false,true]){
+   const profileStack=stacks?.[+right]||0
+   const m=Math.round(w*.24),mask=new Uint8Array(m*h),queue=new Int32Array(m*h)
+   for(let y=0;y<h;y++)for(let x=0;x<m;x++){
+    const i=(y*w+(right?w-1-x:x))*4,r=d[i],g=d[i+1],b=d[i+2]
+    if(gray?g<238:r-g>16&&r-b>21&&g+12>b&&r>60&&r-g<112)mask[y*m+x]=1
+   }
+   for(let i=0;i<mask.length;i++)if(mask[i]){
+    let count=1,left=m,depth=0,start=h,end=0,black=0
+    queue[0]=i;mask[i]=0
+    for(let j=0;j<count;j++){
+     const p=queue[j],x=p%m,y=(p/m)|0
+     depth=Math.max(depth,x);left=Math.min(left,x)
+     start=Math.min(start,y);end=Math.max(end,y)
+     if(d[(y*w+(right?w-1-x:x))*4+1]<60)black++
+     for(let b=Math.max(0,y-2);b<=Math.min(h-1,y+2);b++){
+      for(let a=Math.max(0,x-2);a<=Math.min(m-1,x+2);a++){
+       const z=b*m+a
+       if(mask[z]){mask[z]=0;queue[count++]=z}
+      }
+     }
+    }
+    const span=end-start
+    if(left>w*(profileStack+.014)||depth<w*.029||depth>w*.195||span<h*.044||span>h*.31||
+      span<depth*.54||count<(depth-left)*span*(gray ? .09 : .2)||black>count*.44)continue
+    if(gray){
+     if((start<h*.69&&black>count*.025)||left>w*(profileStack+.004)||span<depth*.60||count>depth*span*.92)continue
+     let blank=0,n=0
+     for(let y=start;y<=end;y+=3)for(let x=depth+2;x<depth+w*.04;x++){
+      n++
+      if(d[(y*w+(right?w-1-x:x))*4+1]>246)blank++
+     }
+     if(blank<n*.76)continue
+    }
+    const rows=new Uint16Array(h)
+    for(let j=0;j<count;j++){
+     const p=queue[j],y=(p/m)|0
+     rows[y]=Math.max(rows[y],p%m+1)
+    }
+    // Include the soft shadow and nail outline without erasing the page number.
+    const margin=Math.max(4,Math.ceil(w*.017))
+    const widths=new Float32Array(h)
+    for(let y=start;y<=end;y++)if(rows[y]){
+     for(let k=Math.max(0,y-margin);k<=Math.min(h-1,y+margin);k++)
+      widths[k]=Math.max(widths[k],(rows[y]+margin+Math.sqrt(margin**2-(k-y)**2))/w)
+    }
+    if(end>h*.92&&start>h*.68){
+     for(let y=end;y<h;y++)widths[y]=Math.max(widths[y],widths[end],.068)
+    }
+    ranges.push({right,widths})
+   }
+  }
+  return ranges
+ }
+ // Estimate local paper colour on nearly neutral pages. Exclude masked
+ // margins and use the bright part of each cell, not the printed strokes.
+ function balance({width:w,height:h,data:d},q){
+  const nx=14,ny=20,grid=[],hist=new Int32Array(256)
+  let count=0,neutral=0,bright=0
+  for(let y=h*.08|0;y<h*.92;y+=4)for(let x=w*.09|0;x<w*.91;x+=4){
+   const k=(y*w+x)*4
+   count++
+   if(Math.abs(d[k]-d[k+2])<31&&Math.abs(d[k]-d[k+1])<20)neutral++
+   if(d[k+1]>155)bright++
+  }
+  if(neutral<count*.93||bright<count*.68||q.gray)return
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+   const x0=Math.floor(i*w/nx),x1=Math.floor((i+1)*w/nx)
+   const y0=Math.floor(j*h/ny),y1=Math.floor((j+1)*h/ny)
+   let n=0
+   hist.fill(0)
+   for(let y=y0;y<y1;y+=2)for(let x=x0;x<x1;x+=2){
+    const k=(y*w+x)*4,g=d[k+1]
+    if(g>135&&g<254&&Math.abs(d[k]-d[k+2])<39&&Math.abs(d[k]-g)<18){hist[g]++;n++}
+   }
+   let value=0,s=0
+   while(value<255&&(s+=hist[value])<n*.84)value++
+   const rgb=[0,0,0]
+   let num=0
+   if(n>(x1-x0)*(y1-y0)*.06)for(let y=y0;y<y1;y+=2)for(let x=x0;x<x1;x+=2){
+    const k=(y*w+x)*4
+    if(Math.abs(d[k+1]-value)<=4&&Math.abs(d[k]-d[k+2])<39&&Math.abs(d[k]-d[k+1])<18){
+     num++
+     for(let a=0;a<3;a++)rgb[a]+=d[k+a]
+    }
+   }
+   grid.push(num?rgb.map(v=>v/num):null)
+  }
+  const solid=grid.filter(Boolean)
+  if(solid.length<nx*ny*.65)return
+  for(let i=0;i<grid.length;i++)if(!grid[i]){
+   const candidates=[]
+   for(let r=1;r<=4&&!candidates.length;r++){
+    for(let j=0;j<grid.length;j++)if(grid[j]&&Math.abs(j%nx-i%nx)+Math.abs((j/nx|0)-(i/nx|0))===r)candidates.push(grid[j])
+   }
+   grid[i]=candidates[0]||[255,255,255]
+  }
+  for(let y=0;y<h;y++){
+   const b=clip(y*ny/h-.5,0,ny-1),t=b%1
+   for(let x=0;x<w;x++){
+    const a=clip(x*nx/w-.5,0,nx-1),s=a%1
+    const i=(b|0)*nx+(a|0),j=b<ny-1?i+nx:i,dx=a<nx-1?1:0
+    const k=(y*w+x)*4
+    for(let z=0;z<3;z++){
+     const v=lerp(lerp(grid[i][z],grid[i+dx][z],s),lerp(grid[j][z],grid[j+dx][z],s),t)
+     d[k+z]=255-(255-d[k+z]*Math.min(1.62,260/v))*1.16
+    }
+   }
+  }
+ }
+ function finish(im,profile){
+  const {width:w,height:h,data:d}=im,q=profile.paper
+  if(!q.manual){
+   q.stacks??=[false,true].map(right=>stack(im,right,q.gray))
+   for(const [right,value] of q.stacks.entries()){
+    const n=Math.round(value*w)
+    if(n)for(let y=0;y<h;y++)
+     d.fill(255,(y*w+(right?w-n:0))*4,(y*w+(right?w:n))*4)
+   }
+  }
+  if(profile.erase)q.ranges??=fingers(im,q.gray,q.stacks)
+  if(!q.manual)balance(im,q)
+  if(profile.erase){
+   for(const {right,widths} of q.ranges){
+    for(let y=0;y<h;y++){
+     const v=(y+.5)/h,span=at(widths,v)
+     if(!span)continue
+     const n=Math.ceil((span+(q.skew?.[+right]||0)*(v-.5)*(right?1:-1))*w)
+     if(n<=0)continue
+     d.fill(255,(y*w+(right?w-n:0))*4,(y*w+(right?w:n))*4)
+    }
+   }
+  }
+
+  if(!q.manual){
+   // A narrow remnant at the frame is safe to clear only on an otherwise
+   // blank run of paper. Preserve edge-to-edge artwork and printed lines.
+   for(const right of [false,true]){
+    const step=right?-4:4,pad=Math.ceil(w*.014),limit=Math.ceil(w*.042)
+    for(let y=0;y<h;y++){
+     const p=4*(y*w+(right?w-1:0))
+     let light=0
+     for(let x=pad;x<limit;x++)if(d[p+step*x+1]>244)light++
+     if(light>(limit-pad)*.94)for(let x=0;x<pad;x++){
+      const k=p+step*x
+      d[k]=d[k+1]=d[k+2]=255
+     }
+    }
+   }
+   // Remove the last few pixels of the corner shadow, never the body.
+   const dx=Math.ceil(w*.032),dy=Math.ceil(h*.021)
+   for(let y=0;y<h;y++)if(y<dy||y>=h-dy){
+    d.fill(255,y*w*4,(y*w+dx)*4)
+    d.fill(255,((y+1)*w-dx)*4,(y+1)*w*4)
+   }
+  }
+ }
+
+ return {fit,at,blank,finish,columns}
+})()
+
+ function analyze(c,mesh,{straighten=true,erase=true,split=true}={}){
   const input=pixels(c)
   return [0,1,2].map(side=>{
-   const out=flatten(input,mesh,side,512)
-   try{return classify(out)}finally{out.width=out.height=0}
+   // Don't scan two extra half pages for a single portrait.
+   if(!split&&side!==2)return null
+   let out=flatten(input,mesh,side,700)
+   try{
+    const profile={erase}
+    if((straighten||erase)&&out.width<=out.height*.96&&out.width>=90&&out.height>=130){
+     const measured=Paper.fit(pixels(out))
+     if(measured){
+      profile.paper=straighten?measured:Paper.blank(measured.gray)
+      out.width=out.height=0
+      out=flatten(input,mesh,side,700,profile)
+      if(straighten)profile.paper.skew=Paper.columns(pixels(out))
+     }
+    }
+    return {...classify(out),...profile}
+   }finally{out.width=out.height=0}
   })
  }
- function initial(image,live,angle=0,preview=false){
+ function initial(image,live,angle=0,preview=false,settings={}){
   const c=sample(image,angle,1050)
-  const {mesh,split,cut}=geometry(c,live)
+  const {mesh,split,cut}=settings.single?{mesh:rectangle(),split:false,cut:.5}:geometry(c,live)
   // The list and editor only need the analysis image. Keep full JPEGs compressed.
   let thumbnail='',stats
   if(preview&&Math.max(image.width,image.height)>1050){
    try{thumbnail=c.toDataURL('image/jpeg',.88)}catch{}
    if(thumbnail==='data:,')thumbnail=''
   }
-  try{stats=analyze(c,mesh)}catch{
+  const options={split:settings.split??split,straighten:settings.straighten,erase:settings.erase}
+  try{stats=analyze(c,mesh,options)}catch{
    const full=rectangle(cut)
    mesh.splice(0,3,...full)
-   stats=analyze(c,mesh)
+   stats=analyze(c,mesh,options)
   }finally{c.width=c.height=0}
   return {mesh,split,cut,stats,thumbnail,choices:['auto','auto','auto']}
  }
