@@ -1,4 +1,5 @@
 const pages = []
+const recovery=document.querySelector('#recovery'),rescue=document.querySelector('#rescue')
 const mode=document.getElementById('styleMode'),ocr=document.getElementById('ocr')
 mode.onchange=()=>{ocr.disabled=['original','color'].includes(mode.value);render()}
 const share = document.querySelector('#share')
@@ -25,6 +26,7 @@ async function prepare(){
 }
 prepare()
 function render(){
+  if(recovery)recovery.hidden=true
   main.replaceChildren()
   document.querySelector('#count').textContent='写真 '+pages.length+'枚　→　PDF '+pageCount()+'ページ'
   document.querySelector('#formatHint').textContent='一覧の判定をタップすると、紙面の枠と仕上がりを確認できます。'
@@ -32,7 +34,7 @@ function render(){
   pages.forEach((page,i)=>{
     const row=document.createElement('article')
     const img=new Image()
-    img.src=page.url
+    img.src=page.thumbnail||page.url
     img.style.transform='rotate('+page.angle+'deg) scale('+(page.angle%180 ? .74 : 1)+')'
     img.alt=(i+1)+'枚目'
     const thumb=document.createElement('button')
@@ -74,6 +76,7 @@ render()
 function busy(value){
   document.body.classList.toggle('busy',value)
   main.inert=value
+  if(rescue)rescue.disabled=value
   for(const input of sources)input.disabled=value
   order.disabled=mode.disabled=value
   ocr.disabled=value||['color','original'].includes(mode.value)
@@ -82,9 +85,9 @@ function busy(value){
 }
 function appendPhoto(blob,image,frame=null,fromPDF=false){
   if(!blob)throw Error('画像の作成に失敗しました')
-  const state=Scan.initial(image,frame)
+  const state=Scan.initial(image,frame,0,true)
   if(fromPDF&&image.width<=image.height)state.split=false
-  pages.push({blob,url:URL.createObjectURL(blob),angle:0,...state})
+  pages.push({blob,width:image.width,height:image.height,url:URL.createObjectURL(blob),angle:0,...state})
 }
 const sides=page=>splitting(page)?(order.value==='rtl'?[1,0]:[0,1]):[2]
 const sideName=['左','右','全体']
@@ -307,82 +310,166 @@ function showOptions(){
   result.textContent=report
   panel.showModal()
 }
-// Draw the original JPEG on two separate page rectangles. Off-page pixels are
-// clipped by each PDF page, avoiding another JPEG encode or a second copy.
-function exportPhoto(pdf,img,page){
-  const {width,height}=img.scale(842/Math.max(img.width,img.height))
-  const vertical=page.angle%180===0
-  const parts=splitting(page)?[[0,page.cut],[page.cut,1]]:[[0,1]]
-  if(order.value==='rtl')parts.reverse()
-  for(const [start,end] of parts){
-    // PDF coordinates start at the bottom left before page rotation.
-    const offset=page.angle>=180?1-end:start
-    const size=end-start
-    const sheet=pdf.addPage(vertical?[width*size,height]:[width,height*size])
-    sheet.drawImage(img,{x:vertical?-width*offset:0,y:vertical?0:-height*offset,width,height})
-    sheet.setRotation(PDFLib.degrees(page.angle))
+// Low-memory export. All inputs are RGB JPEGs produced by the app's canvases.
+// Keep each JPEG as a Blob part, shared by both halves. No canvas, OCR,
+// PDF library, or contiguous copy of the complete document is required.
+function originalPDF(){
+ const chunks=[],offsets=[0],kids=[]
+ let length=0
+ // All strings here are ASCII. PDF xref entries are byte offsets.
+ function push(part){chunks.push(part);length+=typeof part==='string'?part.length:part.size}
+ function begin(id){offsets[id]=length;push(id+' 0 obj\n')}
+ push('%PDF-1.4\n')
+ begin(1)
+ push('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+ let id=3
+ for(const page of pages){
+  const {blob,width,height,angle}=page
+  if(!blob.size||blob.type!=='image/jpeg'||!width||!height)throw Error('JPEG')
+  const image=id++
+  begin(image)
+  push(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${blob.size} >>\nstream\n`)
+  push(blob)
+  push('\nendstream\nendobj\n')
+  const scale=842/Math.max(width,height),w=width*scale,h=height*scale
+  const vertical=angle%180===0
+  const cut=page.cut>0&&page.cut<1?page.cut:.5
+  for(const side of sides(page)){
+   const start=side===1?cut:0,end=side===0?cut:1
+   const offset=angle>=180?1-end:start
+   const content=id++,sheet=id++
+   const paint=`q ${w} 0 0 ${h} ${vertical?-w*offset:0} ${vertical?0:-h*offset} cm /Img Do Q\n`
+   begin(content)
+   push(`<< /Length ${paint.length} >>\nstream\n${paint}endstream\nendobj\n`)
+   begin(sheet)
+   kids.push(sheet+' 0 R')
+   const box=vertical?[w*(end-start),h]:[w,h*(end-start)]
+   push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${box.join(' ')}] /Rotate ${angle} /Resources << /XObject << /Img ${image} 0 R >> >> /Contents ${content} 0 R >>\nendobj\n`)
   }
-}
-let report=''
-async function writePhoto(pdf,page,reader,status){
- const parts=sides(page)
- if(mode.value==='original'){
-  exportPhoto(pdf,await pdf.embedJpg(await page.blob.arrayBuffer()),page)
-  return
  }
- const img=new Image()
- img.src=page.url
- await img.decode()
- const source=Scan.sample(img,page.angle)
- const input=Scan.pixels(source)
- source.width=source.height=0
- for(const side of parts){
+ begin(2)
+ push(`<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${kids.length} >>\nendobj\n`)
+ const xref=length
+ push(`xref\n0 ${id}\n0000000000 65535 f \n`)
+ for(let i=1;i<id;i++)push(String(offsets[i]).padStart(10,'0')+' 00000 n \n')
+ push(`trailer\n<< /Size ${id} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
+ return new Blob(chunks,{type:'application/pdf'})
+}
+
+let report=''
+async function photoPixels(page,reduced){
+ let image,source
+ try{
+  if(!reduced&&typeof createImageBitmap==='function'){
+   try{image=await createImageBitmap(page.blob)}catch{}
+  }
+  if(!image){
+   image=new Image()
+   image.src=reduced&&page.thumbnail||page.url
+   await image.decode()
+  }
+  source=Scan.sample(image,page.angle,reduced?1050:Infinity)
+  return Scan.pixels(source)
+ }finally{
+  if(source)source.width=source.height=0
+  if(image?.close)image.close()
+  else if(image)image.removeAttribute('src')
+ }
+}
+
+async function writePhoto(pdf,page,reader,status){
+ let input,reduced=false
+ for(const side of sides(page)){
   const text=effective(page,side)==='text'
-  const c=Scan.flatten(input,page.mesh,side)
+  let c,data
   try{
-   if(text)Scan.enhance(c)
-   const blob=await jpeg(c)
-   const data=await pdf.embedJpg(await blob.arrayBuffer())
-   // Keep the original orientation metadata, including quarter turns.
+   // Retry before adding the PDF page so a failed left half cannot duplicate the right.
+   for(;;){
+    try{
+     status.stage='写真の読み込み'
+     input??=await photoPixels(page,reduced)
+     status.stage='紙面の補正'
+     c=Scan.flatten(input,page.mesh,side)
+     if(text)Scan.enhance(c)
+     status.stage='画像の変換'
+     const blob=await jpeg(c)
+     if(!blob?.size)throw Error('JPEG')
+     data=await pdf.embedJpg(await blob.arrayBuffer())
+     break
+    }catch(error){
+     if(reduced)throw error
+     if(c)c.width=c.height=0
+     input=null
+     reduced=true
+     note.textContent=status.index+'枚目を小さくして再試行しています…'
+    }
+   }
+   if(reduced)status.small++
+   status.stage='ページの追加'
    const angle=page.angle,ratio=842/Math.max(c.width,c.height)
    const w=c.width*ratio,h=c.height*ratio
    const sheet=pdf.addPage(angle%180?[h,w]:[w,h])
    const pos=[[0,0],[h,0],[w,h],[0,w]][angle/90]
    sheet.setRotation(PDFLib.degrees(angle))
-   sheet.drawImage(data,{x:pos[0],y:pos[1],width:w,height:h,rotate:PDFLib.degrees(angle)})
+   const options={x:pos[0],y:pos[1],width:w,height:h,rotate:PDFLib.degrees(angle)}
+   sheet.drawImage(data,options)
    if(text&&ocr.checked){
+    status.stage='文字認識'
     note.textContent='文字を認識中… '+pdf.getPageCount()+' / '+pageCount()
-    const ok=await reader.add(pdf,sheet,c,page.stats[side].vertical,{x:pos[0],y:pos[1],width:w,height:h,rotate:PDFLib.degrees(angle)})
+    const ok=await reader.add(pdf,sheet,c,page.stats[side].vertical,options)
     if(ok)status.read++
     else status.missed++
    }
-  }finally{c.width=c.height=0}
+  }finally{if(c)c.width=c.height=0}
  }
 }
 
-
-save.onclick=async()=>{
-  busy(true)
-  note.textContent='PDFを作成中…'
-  try{
-    const pdf=await PDFLib.PDFDocument.create()
-    const reader=Scan.reader(),status={read:0,missed:0}
-    try{
-      for(const page of pages){
-        note.textContent='PDFを作成中… '+(pdf.getPageCount()+1)+' / '+pageCount()
-        await writePhoto(pdf,page,reader,status)
-      }
-    }finally{await reader.close()}
-    report=(status.read?'検索用の文字を追加　'+status.read+'ページ。':'')+(status.missed?'認識できなかった'+status.missed+'ページは画像で保存します。':'')
-    const now=new Date()
-    const stamp=[now.getFullYear(),now.getMonth()+1,now.getDate(),now.getHours(),now.getMinutes(),now.getSeconds()].map(n=>String(n).padStart(2,'0')).join('')
-    file=new File([await pdf.save()],'Book-'+stamp.slice(0,8)+'-'+stamp.slice(8)+'.pdf',{type:'application/pdf'})
-    note.textContent='保存先でPDFを確認するまで、この画面を閉じないでください。'
-    showOptions()
-  }catch{
-    note.textContent='PDFを作成できませんでした。もう一度お試しください。'
-  }finally{busy(false)}
+async function correctedPDF(status){
+ const pdf=await PDFLib.PDFDocument.create()
+ const reader=Scan.reader()
+ try{
+  for(const [i,page] of pages.entries()){
+   status.index=i+1
+   note.textContent='PDFを作成中… '+(pdf.getPageCount()+1)+' / '+pageCount()
+   await writePhoto(pdf,page,reader,status)
+  }
+ }finally{await reader.close()}
+ status.index=0
+ status.stage='PDFの書き出し'
+ return pdf.save()
 }
+
+async function saveBook(original){
+ if(!pages.length||save.disabled)return
+ busy(true)
+ if(recovery)recovery.hidden=true
+ note.textContent='PDFを作成中…'
+ const status={index:0,stage:'PDFの準備',read:0,missed:0,small:0}
+ try{
+  const bytes=original?originalPDF():await correctedPDF(status)
+  report=original?'補正と文字認識を省き、元の写真を使いました。':
+    (status.small?status.small+'ページは解像度を下げて保存します。':'')+
+    (status.read?'検索用の文字を追加　'+status.read+'ページ。':'')+
+    (status.missed?'認識できなかった'+status.missed+'ページは画像で保存します。':'')
+  status.stage='ファイルの作成'
+  const now=new Date()
+  const stamp=[now.getFullYear(),now.getMonth()+1,now.getDate(),now.getHours(),now.getMinutes(),now.getSeconds()].map(n=>String(n).padStart(2,'0')).join('')
+  file=new File([bytes],'Book-'+stamp.slice(0,8)+'-'+stamp.slice(8)+'.pdf',{type:'application/pdf'})
+  status.stage='保存先の表示'
+  note.textContent='保存先でPDFを確認するまで、この画面を閉じないでください。'
+  showOptions()
+ }catch(error){
+  file=null
+  const where=(status.index?status.index+'枚目の':'')+status.stage
+  note.textContent=where+'で停止しました（'+(error.name||'Error')+'）。'+
+   (original?'写真は残っています。画面を閉じずに、ほかのアプリを終了して再度お試しください。':
+    '画面を閉じずに、元の写真で保存してください。')
+  if(recovery)recovery.hidden=original
+  note.scrollIntoView({block:'center'})
+ }finally{busy(false)}
+}
+save.onclick=()=>saveBook(mode.value==='original')
+if(rescue)rescue.onclick=()=>saveBook(true)
 // Start the system dialog directly from a fresh tap, even after a long PDF build.
 choose.onclick=share.onclick=async event=>{
   const usePicker=picker && event.currentTarget===choose

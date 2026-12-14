@@ -8,9 +8,10 @@ const Scan=(()=>{
   const iw=image.naturalWidth||image.width,ih=image.naturalHeight||image.height
   const k=Math.min(1,limit/Math.max(iw,ih)),w=Math.max(1,Math.round(iw*k)),h=Math.max(1,Math.round(ih*k))
   const c=angle%180?canvas(h,w):canvas(w,h),ctx=c.getContext('2d',{willReadFrequently:true})
+  if(!ctx){c.width=c.height=0;throw Error("canvas")}
   ctx.translate(c.width/2,c.height/2);ctx.rotate(angle*Math.PI/180)
   ctx.fillStyle='white';ctx.fillRect(-w/2,-h/2,w,h)
-  ctx.drawImage(image,-w/2,-h/2,w,h)
+  try{ctx.drawImage(image,-w/2,-h/2,w,h)}catch(e){c.width=c.height=0;throw e}
   ctx.resetTransform()
   return c
  }
@@ -213,7 +214,9 @@ const Scan=(()=>{
    if((b[0]-a[0])*(c[1]-a[1])<(b[1]-a[1])*(c[0]-a[0]))throw Error('枠が重なっています')
   }
   const k=Math.min(1,max/Math.max(width,height)),W=Math.max(1,Math.round(width*k)),H=Math.max(1,Math.round(height*k))
-  const out=canvas(W,H),ctx=out.getContext('2d',{willReadFrequently:true}),im=ctx.createImageData(W,H)
+  const out=canvas(W,H),ctx=out.getContext('2d',{willReadFrequently:true})
+  if(!ctx){out.width=out.height=0;throw Error('canvas')}
+  const im=ctx.createImageData(W,H)
   for(let y=0;y<H;y++){
    const v=(y+.5)/H,a=at(0,v),b=at(.5,v),c=at(1,v)
    for(let x=0;x<W;x++){
@@ -330,22 +333,27 @@ const Scan=(()=>{
    try{return classify(out)}finally{out.width=out.height=0}
   })
  }
- function initial(image,live,angle=0){
+ function initial(image,live,angle=0,preview=false){
   const c=sample(image,angle,1050)
   const {mesh,split,cut}=geometry(c,live)
-  let stats
+  // The list and editor only need the analysis image. Keep full JPEGs compressed.
+  let thumbnail='',stats
+  if(preview&&Math.max(image.width,image.height)>1050){
+   try{thumbnail=c.toDataURL('image/jpeg',.88)}catch{}
+   if(thumbnail==='data:,')thumbnail=''
+  }
   try{stats=analyze(c,mesh)}catch{
    const full=rectangle(cut)
    mesh.splice(0,3,...full)
    stats=analyze(c,mesh)
   }finally{c.width=c.height=0}
-  return {mesh,split,cut,stats,choices:['auto','auto','auto']}
+  return {mesh,split,cut,stats,thumbnail,choices:['auto','auto','auto']}
  }
  function type(state,side){return state.choices[side]==='auto'?state.stats[side].type:state.choices[side]}
  const label=kind=>kind==='text'?'文字':'図・写真'
  function reader(){
   let worker,lang,disabled=false
-  async function close(){if(worker)await worker.terminate().catch(()=>{});worker=null}
+  async function close(){try{await worker?.terminate()}catch{}finally{worker=null}}
   async function add(pdf,sheet,c,vertical,options){
    if(disabled)return false
    let timer

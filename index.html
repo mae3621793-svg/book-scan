@@ -43,6 +43,9 @@ article .kind{width:100%;font-size:13px;padding:8px;line-height:1.45;text-align:
 #editor .actions{display:flex;gap:10px}
 #back{background:#eff4f2;color:#124840}
 button:disabled{opacity:.4}footer{position:sticky;bottom:0;padding:15px 0;background:#f5f4ee}[hidden]{display:none}footer button{flex:1}
+#recovery{background:#fff4d9;color:#593900;padding:14px;border-radius:14px;text-align:center}
+#recovery p{margin:0 0 10px}
+#rescue{width:100%}
 #note{text-align:center;color:#546964}body.busy label{pointer-events:none;opacity:.5}
 dialog{color:inherit;background:#fff;border:0;border-radius:20px;padding:22px;width:min(92%,420px);max-height:90vh;overflow:auto}
 dialog::backdrop{background:#0b2926a8}
@@ -125,7 +128,7 @@ dialog button{width:100%;margin-top:12px}
 <option value="original">補正なし（元の写真）</option>
 </select>
 <label class="option"><input type="checkbox" id="ocr" checked>文字ページを検索可能にする</label>
-<p>文字は影を薄くして日本語を認識し、図・写真はカラーで残します。文字認識には時間がかかります。</p>
+<p>文字は影を薄くして日本語を認識し、図・写真はカラーで残します。文字認識には時間がかかります。<br>「補正なし」はメモリを節約して保存できます。</p>
 <p id="formatHint"></p>
 </div>
 <h2 id="count"></h2><main></main>
@@ -145,6 +148,10 @@ dialog button{width:100%;margin-top:12px}
 <div class="actions"><button id="back">キャンセル</button><button id="apply">決定</button></div>
 </dialog>
 <p id="note" role="status"></p>
+<div id="recovery" hidden>
+<p>撮影した写真は残っています。補正と文字認識を省き、写真全体を使って保存できます。分割順と回転は維持します。</p>
+<button id="rescue">元の写真でPDFを保存</button>
+</div>
 <footer><button id="save" disabled>PDFを作成して保存</button></footer>
 <dialog id="export" aria-labelledby="title">
 <h2 id="title">PDFの保存先を選ぶ</h2>
