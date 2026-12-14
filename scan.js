@@ -254,6 +254,18 @@ const Scan=(()=>{
   }
   if(fit)Paper.finish(im,profile)
   ctx.putImageData(im,0,0)
+  const slope=fit?.slope
+  if(Math.abs(slope)>.005){
+   const aligned=document.createElement('canvas')
+   aligned.width=W
+   aligned.height=H+Math.ceil(Math.abs(slope)*W)
+   const g=aligned.getContext('2d')
+   g.fillStyle='white';g.fillRect(0,0,W,aligned.height)
+   g.setTransform(1,-slope,0,1,0,Math.max(0,slope*W))
+   g.drawImage(out,0,0)
+   out.width=out.height=0
+   return aligned
+  }
   return out
  }
 
@@ -511,16 +523,16 @@ const Paper=(()=>{
   const shifts=[]
   for(const center of [.27,.73]){
    const marks=[]
-   for(let y=Math.round(h*.12);y<h*.88;y+=2){
+   for(let y=Math.round(h*.115);y<h*.81;y+=2){
     for(let x=Math.floor(w*(center-.22));x<w*(center+.22);x++){
      const k=4*(y*w+x)+1
-     if(d[k]<190&&Math.max(d[k-12],d[k+12])>d[k]+28)marks.push([x,y/h-.5])
+     if(d[k]<211&&Math.max(d[k-12],d[k+12])>d[k]+28)marks.push([x,y/h-.5])
     }
    }
    if(marks.length<w*1.7){shifts.push(null);continue}
    let best=0,offset=0,base=0
    const sum=new Float32Array(w)
-   for(let i=-20;i<=20;i++){
+   for(let i=-50;i<=50;i++){
     sum.fill(0)
     const shift=i*w*.002
     for(const [x,t] of marks){
@@ -537,15 +549,73 @@ const Paper=(()=>{
     if(energy>best){best=energy;offset=i*.002}
    }
    const score=best*w*.44/(25*marks.length**2)
-   shifts.push(score>1.38&&best>base*1.025&&Math.abs(offset)<.04?offset:0)
+   shifts.push(score>1.32&&best>base*1.012&&Math.abs(offset)<.1?offset:0)
   }
-  return [shifts[0]||0,shifts[1]||0]
+  const [left,right]=shifts
+  if(left&&right&&Math.abs(left-right)>.066)return [0,0]
+  return [left??right??0,right??left??0]
  }
  // Find compact intrusions connected to the left or right margin.
  // For previously binarized scans, the contour can have a white centre.
+ // Track skin from the bottom edge as well as from the sides. A narrow
+ // strip of white paper can separate a finger from the outer book edge.
+ function bottomFinger({width:w,height:h,data:d},right){
+  const limit=Math.round(w*.35),top=Math.round(h*.67)
+  const rows=new Int32Array(h),starts=new Int32Array(h).fill(limit)
+  const index=(x,y)=>4*(y*w+(right?w-1-x:x))
+  let start=h,end=0,pixels=0
+  for(let y=top;y<h;y++){
+   let run=0
+   for(let x=0;x<limit;x++){
+    const i=index(x,y),r=d[i],g=d[i+1],b=d[i+2]
+    // Ignore the golden book cover and neutral printed strokes.
+    const skin=r>48&&r-g>17&&r-g<110&&r-b>11&&g-b<29&&g-b>-26&&g<211
+    run=skin?run+1:0
+    if(run>=3){
+     starts[y]=Math.min(starts[y],x-run+1)
+     rows[y]=x+1
+     pixels++;start=Math.min(start,y);end=y
+    }
+   }
+  }
+  if(start<=top+2||end<h*.956||end-start<h*.038||pixels<w*h*.0009)return null
+  const active=[],tips=[],bases=[]
+  for(let y=start;y<=end;y++)if(rows[y]){
+   active.push(rows[y])
+   if(y<start+(end-start)*.36)tips.push(rows[y])
+   if(y>start+(end-start)*.72)bases.push(starts[y])
+  }
+  if(!tips.length||!bases.length||active.length<(end-start)*.64||
+     Math.max(...active)>limit-2||med(bases)>w*.16||med(tips)<w*.045)return null
+  const widths=new Float32Array(h),from=new Float32Array(h).fill(1)
+  const margin=Math.ceil(w*.014)
+  // Follow the soft shadow on the paper up to a short run of white.
+  for(let y=start;y<=end;y++)if(rows[y]){
+   let edge=rows[y],blank=0
+   for(let x=edge;x<Math.min(w*.36,rows[y]+w*.08);x++){
+    if(d[index(x,y)+1]>212)blank++
+    else blank=0
+    if(blank>=3)break
+    edge=x+1
+   }
+   const first=starts[y]<w*.08?0:Math.max(0,starts[y]-margin)
+   for(let k=Math.max(0,y-margin);k<=Math.min(h-1,y+margin);k++){
+    from[k]=Math.min(from[k],first/w)
+    widths[k]=Math.max(widths[k],(edge+margin)/w)
+   }
+  }
+  for(let y=end;y<h;y++){
+   from[y]=from[end]
+   widths[y]=widths[end]
+  }
+  return {right,widths,from}
+ }
+
  function fingers({width:w,height:h,data:d},gray,stacks){
   const ranges=[]
   for(const right of [false,true]){
+   const bottom=bottomFinger({width:w,height:h,data:d},right)
+   if(bottom)ranges.push(bottom)
    const profileStack=stacks?.[+right]||0
    const m=Math.round(w*.24),mask=new Uint8Array(m*h),queue=new Int32Array(m*h)
    for(let y=0;y<h;y++)for(let x=0;x<m;x++){
@@ -668,13 +738,14 @@ const Paper=(()=>{
   if(profile.erase)q.ranges??=fingers(im,q.gray,q.stacks)
   if(!q.manual)balance(im,q)
   if(profile.erase){
-   for(const {right,widths} of q.ranges){
+   for(const {right,widths,from} of q.ranges){
     for(let y=0;y<h;y++){
      const v=(y+.5)/h,span=at(widths,v)
      if(!span)continue
      const n=Math.ceil((span+(q.skew?.[+right]||0)*(v-.5)*(right?1:-1))*w)
      if(n<=0)continue
-     d.fill(255,(y*w+(right?w-n:0))*4,(y*w+(right?w:n))*4)
+     const first=from?Math.max(0,Math.floor((at(from,v)+(q.skew?.[+right]||0)*(v-.5)*(right?1:-1))*w)):0
+     if(first<n)d.fill(255,(y*w+(right?w-n:first))*4,(y*w+(right?w-first:n))*4)
     }
    }
   }
@@ -703,7 +774,33 @@ const Paper=(()=>{
   }
  }
 
- return {fit,at,blank,finish,columns}
+ // A box or table can still lean after the vertical text is aligned.
+ // Require two widely spaced, long parallel edges to avoid tilting photos.
+ function rules({width:w,height:h,data:d}){
+  const edges=[]
+  for(let y=5;y<h-5;y++)for(let x=4;x<w-4;x+=2){
+   const p=(y*w+x)*4+1
+   if(d[p]<175&&d[p-4*w]-d[p]>45)edges.push([x,y])
+  }
+  if(edges.length<w*.38||edges.length>w*h*.055)return 0
+  const hist=new Uint16Array(h+2*w),lines=[]
+  for(let i=-32;i<=32;i++){
+   const slope=i*.004
+   hist.fill(0)
+   for(const [x,y] of edges)hist[w+Math.round(y-slope*x)]++
+   for(let j=w*.8|0;j<h+1.2*w;j++){
+    const count=hist[j-1]+hist[j]+hist[j+1]
+    if(count>w*.19)lines.push({slope,count,j})
+   }
+  }
+  lines.sort((a,b)=>b.count-a.count)
+  for(const a of lines){
+   const b=lines.find(b=>Math.abs(a.j-b.j)>h*.10&&Math.abs(a.slope-b.slope)<.017)
+   if(b)return (a.slope+b.slope)/2
+  }
+  return 0
+ }
+ return {fit,at,blank,finish,columns,rules}
 })()
 
  function analyze(c,mesh,{straighten=true,erase=true,split=true}={}){
@@ -720,7 +817,11 @@ const Paper=(()=>{
       profile.paper=straighten?measured:Paper.blank(measured.gray)
       out.width=out.height=0
       out=flatten(input,mesh,side,700,profile)
-      if(straighten)profile.paper.skew=Paper.columns(pixels(out))
+      if(straighten){
+       const flat=pixels(out)
+       profile.paper.skew=Paper.columns(flat)
+       profile.paper.slope=Paper.rules(flat)
+      }
      }
     }
     return {...classify(out),...profile}
@@ -776,7 +877,3 @@ const Paper=(()=>{
  }
  return {initial,sample,pixels,map,rectangle,flatten,analyze,type,label,enhance,reader,classify}
 })()
-
-
-
-

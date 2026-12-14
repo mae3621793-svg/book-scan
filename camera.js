@@ -537,9 +537,10 @@ function createFeedbackSound(){
     video.srcObject=null
     pen.clearRect(0,0,overlay.width,overlay.height)
     camera.close()
+    if(s.count)grid=Math.floor((pages.reduce((n,p)=>n+sides(p).length,0)-1)/perGrid)
     render()
     if(reason)note.textContent=reason
-    else if(s.count)note.textContent=s.count+'枚追加しました。PDFを保存してください。'
+    else if(s.count)note.textContent=s.count+'枚撮影しました。保存するページを選んでください。'
   }
   start.onclick=async()=>{
     if(session||document.body.classList.contains('busy'))return
@@ -599,5 +600,3 @@ function createFeedbackSound(){
   })
   window.addEventListener('pagehide',()=>finish())
 })()
-
-

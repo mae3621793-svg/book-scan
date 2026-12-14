@@ -15,7 +15,9 @@ const cut=document.querySelector('#cut')
 const photo=document.querySelector('#splitPhoto')
 const sources=document.querySelectorAll('input[type=file]')
 const splitting=page=>order.value!=='whole'&&page.split
-const pageCount=()=>pages.reduce((total,page)=>total+(splitting(page)?2:1),0)
+const sides=page=>splitting(page)?(order.value==='rtl'?[1,0]:[0,1]):[2]
+const selectedSides=page=>sides(page).filter(side=>page.selected[side])
+const pageCount=()=>pages.reduce((n,p)=>n+selectedSides(p).length,0)
 order.onchange=()=>render()
 async function prepare(){
   try {
@@ -25,76 +27,179 @@ async function prepare(){
   } catch { statusText.textContent='オフライン準備失敗' }
 }
 prepare()
+const all=document.getElementById('allPages')
+const pager=document.getElementById('pager')
+const prev=document.getElementById('prevGrid'),next=document.getElementById('nextGrid')
+const detail=document.getElementById('detail')
+const tilt=document.getElementById('tilt')
+const perGrid=20
+let grid=0,entries=[],generation=0
+function updateCount(){
+ const count=pageCount()
+ all.checked=count>0&&count===entries.length
+ all.indeterminate=count>0&&count<entries.length
+ document.getElementById('count').textContent='全'+entries.length+'ページ　選択 '+count
+ save.disabled=!count||document.body.classList.contains('busy')
+ rescue.disabled=save.disabled
+ save.textContent=count?'選択した'+count+'ページをPDFに保存':'保存するページを選択'
+}
+function selectEntry(page,side,checked){
+ page.selected[side]=checked
+ if(side===2)page.selected[0]=page.selected[1]=checked
+ else page.selected[2]=page.selected[0]||page.selected[1]
+}
+all.onchange=()=>{
+ const checked=all.checked
+ for(const page of pages)page.selected.fill(checked)
+ for(const box of main.querySelectorAll('input'))box.checked=checked
+ updateCount()
+}
+prev.onclick=()=>{grid--;render()}
+next.onclick=()=>{grid++;render()}
+function previewCanvas(input,page,side,size,angle=page.tilt[side]){
+ const raw=mode.value==='original'
+ const mesh=raw?Scan.rectangle(page.cut):page.mesh
+ const out=Scan.flatten(input,mesh,side,size,raw?null:page.stats[side])
+ if(effective(page,side)==='text')Scan.enhance(out)
+ return raw?out:adjustAngle(out,angle)
+}
+function adjustAngle(source,degrees){
+ if(!degrees)return source
+ const rad=degrees*Math.PI/180,s=Math.abs(Math.sin(rad)),c=Math.abs(Math.cos(rad))
+ const out=document.createElement('canvas')
+ out.width=Math.ceil(source.width*c+source.height*s)
+ out.height=Math.ceil(source.height*c+source.width*s)
+ const ctx=out.getContext('2d')
+ ctx.fillStyle='white';ctx.fillRect(0,0,out.width,out.height)
+ ctx.translate(out.width/2,out.height/2);ctx.rotate(rad)
+ ctx.drawImage(source,-source.width/2,-source.height/2)
+ source.width=source.height=0
+ return out
+}
+async function thumbnails(items,token){
+ let last,input
+ for(const {page,side,img} of items){
+  if(token!==generation)return
+  try{
+   if(last!==page){
+    input=await photoPixels(page,true)
+    if(token!==generation)return
+    last=page
+   }
+   const c=previewCanvas(input,page,side,220)
+   img.src=c.toDataURL('image/jpeg',.84)
+   c.width=c.height=0
+  }catch{img.alt='確認する'}
+ }
+}
 function render(){
-  if(recovery)recovery.hidden=true
-  main.replaceChildren()
-  document.querySelector('#count').textContent='写真 '+pages.length+'枚　→　PDF '+pageCount()+'ページ'
-  document.querySelector('#formatHint').textContent=mode.value==='original'?'補正なしでは紙面の外側や指も残ります。':'湾曲補正・指消しは、一覧の判定をタップして確認・変更できます。'
-  note.textContent=pages.length?'画面を閉じる前にPDFを保存してください。':'追加したページがここに表示されます。'
-  pages.forEach((page,i)=>{
-    const row=document.createElement('article')
-    const img=new Image()
-    img.src=page.thumbnail||page.url
-    img.style.transform='rotate('+page.angle+'deg) scale('+(page.angle%180 ? .74 : 1)+')'
-    img.alt=(i+1)+'枚目'
-    const thumb=document.createElement('button')
-    thumb.className='thumb'
-    thumb.disabled=false
-    const caption=document.createElement('span')
-    caption.textContent=splitting(page)?'分割位置':'分割なし'
-    thumb.append(img,caption)
-    thumb.onclick=()=>editCut(page,img)
-    row.append(i+1+'',thumb)
-    function action(text,name,fn,disabled=false){
-      const button=document.createElement('button')
-      button.textContent=text
-      button.setAttribute('aria-label',name)
-      button.disabled=disabled
-      button.onclick=()=>{fn();render()}
-      row.append(button)
-    }
-    action('↻','右回転',()=>turn(page,img))
-    function move(j){pages.splice(j,0,...pages.splice(i,1))}
-    action('↑','前へ',()=>move(i-1),i===0)
-    action('↓','後ろへ',()=>move(i+1),i===pages.length-1)
-    action('削除','削除',()=>{
-      if(confirm((i+1)+'枚目の写真を削除しますか？')){
-        URL.revokeObjectURL(page.url)
-        pages.splice(i,1)
-      }
-    })
-    const kind=document.createElement('button')
-    kind.className='kind'
-    kind.textContent=summary(page)
-    kind.onclick=thumb.onclick
-    row.append(kind)
-    main.append(row)
-  })
-  save.disabled=!pages.length
+ recovery.hidden=true
+ main.replaceChildren()
+ entries=pages.flatMap(page=>sides(page).map(side=>({page,side})))
+ grid=Math.min(Math.max(grid,0),Math.max(0,Math.ceil(entries.length/perGrid)-1))
+ const start=grid*perGrid
+ const visible=entries.slice(start,start+perGrid)
+ document.getElementById('selection').hidden=!entries.length
+ document.getElementById('formatHint').textContent='画像をタップして確認・調整できます。チェックしたページを番号順に保存します。'
+ pager.hidden=entries.length<=perGrid
+ prev.disabled=grid===0
+ next.disabled=start+perGrid>=entries.length
+ document.getElementById('range').textContent=(start+1)+'〜'+(start+visible.length)+' / '+entries.length
+ note.textContent=pages.length?'画面を閉じる前にPDFを保存してください。':'追加したページがここに表示されます。'
+ const tasks=[]
+ visible.forEach(({page,side},offset)=>{
+  const num=start+offset+1
+  const tile=document.createElement('article'),button=document.createElement('button'),img=new Image()
+  button.className='thumb';button.setAttribute('aria-label',num+'ページ目を確認')
+  img.alt=num+'ページ目'
+  button.append(img)
+  button.onclick=()=>openDetail(page,side,num)
+  const label=document.createElement('label'),box=document.createElement('input')
+  box.type='checkbox';box.checked=page.selected[side]
+  box.setAttribute('aria-label',num+'ページ目を保存')
+  box.onchange=()=>{selectEntry(page,side,box.checked);updateCount()}
+  label.append(box,String(num))
+  tile.append(button,label);main.append(tile)
+  tasks.push({page,side,img})
+ })
+ updateCount()
+ thumbnails(tasks,++generation)
+}
+async function openDetail(page,side,num){
+ const i=pages.indexOf(page)
+ const source=new Image()
+ source.src=page.thumbnail||page.url
+ try{await source.decode()}catch{note.textContent='画像を開けませんでした。';return}
+ if(detail.open||editor.open||document.body.classList.contains('busy')||!pages.includes(page))return
+ const base=Scan.sample(source,page.angle,1050),input=Scan.pixels(base)
+ base.width=base.height=0
+ const panel=document.getElementById('singlePreview')
+ const sideLabel=side===2?'':sideName[side]+'ページ　'
+ document.getElementById('detailTitle').textContent=num+'ページ目　'+sideLabel+(mode.value==='original'?'元画像':Scan.label(effective(page,side)))
+ const group=splitting(page)?'見開き':'写真'
+ const repaint=()=>{
+  const out=previewCanvas(input,page,side,960,Number(tilt.value))
+  if(panel.firstChild)panel.firstChild.width=panel.firstChild.height=0
+  panel.replaceChildren(out)
+  document.getElementById('degrees').textContent=Number(tilt.value).toFixed(1)+'°'
+ }
+ tilt.value=page.tilt[side]
+ document.getElementById('tiltBox').hidden=mode.value==='original'
+ tilt.oninput=repaint
+ const reset=document.getElementById('level')
+ reset.onclick=()=>{tilt.value=0;repaint()}
+ const buttons=document.getElementById('photoActions')
+ buttons.replaceChildren()
+ const commit=()=>{page.tilt[side]=Number(tilt.value);detail.close()}
+ function action(title,fn,disabled=false){
+  const b=document.createElement('button')
+  b.textContent=title;b.disabled=disabled;b.onclick=fn;buttons.append(b)
+ }
+ action(group+'を調整',()=>{commit();render();editCut(page,source)})
+ action(group+'を右回転',()=>{commit();turn(page,source);render()})
+ function move(j){
+  commit()
+  pages.splice(j,0,...pages.splice(i,1))
+  grid=Math.floor(pages.slice(0,j).reduce((n,p)=>n+sides(p).length,0)/perGrid)
+  render()
+ }
+ action('前へ',()=>move(i-1),i===0)
+ action('後ろへ',()=>move(i+1),i===pages.length-1)
+ action('削除',()=>{
+  if(!confirm(group+'を削除しますか？'+(splitting(page)?'左右両方が削除されます。片側だけ保存から外す場合はチェックを外してください。':'')))return
+  detail.close();pages.splice(i,1);URL.revokeObjectURL(page.url);render()
+ })
+ const done=document.getElementById('detailDone')
+ done.onclick=()=>{commit();render()}
+ detail.onclose=()=>{
+  if(panel.firstChild)panel.firstChild.width=panel.firstChild.height=0
+  panel.replaceChildren();buttons.replaceChildren()
+  done.onclick=tilt.oninput=reset.onclick=detail.onclose=null
+ }
+ repaint();detail.showModal()
 }
 render()
+
 function busy(value){
   document.body.classList.toggle('busy',value)
-  main.inert=value
+  main.inert=pager.inert=value
+  all.disabled=value
   if(rescue)rescue.disabled=value
   for(const input of sources)input.disabled=value
   order.disabled=mode.disabled=value
   ocr.disabled=value||['color','original'].includes(mode.value)
   document.querySelector('#auto').disabled=value
-  save.disabled=value||!pages.length
+  save.disabled=value||!pageCount()
 }
 function appendPhoto(blob,image,frame=null,fromPDF=false){
   if(!blob)throw Error('画像の作成に失敗しました')
   const state=Scan.initial(image,frame,0,true,{single:fromPDF&&image.width<=image.height})
-  pages.push({straighten:true,erase:true,blob,width:image.width,height:image.height,url:URL.createObjectURL(blob),angle:0,...state})
+  if(frame&&order.value==='whole')order.value='rtl'
+  pages.push({selected:[true,true,true],tilt:[0,0,0],straighten:true,erase:true,blob,width:image.width,height:image.height,url:URL.createObjectURL(blob),angle:0,...state})
 }
-const sides=page=>splitting(page)?(order.value==='rtl'?[1,0]:[0,1]):[2]
 const sideName=['左','右','全体']
 function effective(page,side){
   return mode.value==='auto'?Scan.type(page,side):mode.value
-}
-function summary(page){
-  return sides(page).map(i=>sideName[i]+' '+(mode.value==='original'?'元の写真':Scan.label(effective(page,i)))).join(' ／ ')+'　›'
 }
 function turn(page,img){
  if(!img.naturalWidth)return
@@ -122,7 +227,7 @@ function turn(page,img){
 }
 async function editCut(page,img){
   try{await img.decode()}catch{return}
-  if(!img.isConnected||editor.open||document.body.classList.contains('busy'))return
+  if(!pages.includes(page)||editor.open||document.body.classList.contains('busy'))return
   const base=Scan.sample(img,page.angle,1120),input=Scan.pixels(base)
   const w=photo.width=base.width,h=photo.height=base.height,ctx=photo.getContext('2d')
   const types=document.querySelector('#types'),results=document.querySelector('#editResults')
@@ -244,6 +349,7 @@ async function editCut(page,img){
       state.mesh=Scan.rectangle(state.cut)
       try{measure()}catch{warning.textContent='分割位置を変更できませんでした。';return}
     }
+    if(state.split!==page.split)state.selected.fill(state.selected[2])
     Object.assign(page,state)
     if(page.orientations){
       delete page.orientations[(page.angle+180)%360]
@@ -316,6 +422,7 @@ for(const input of sources)input.onchange=async()=>{
     note.textContent='読み込み中…'
     try{if(input.id==='pdfInput')errors+=await importPDF(file);else await add(file)}catch{errors++}
   }
+  grid=Math.floor(Math.max(0,pages.reduce((n,p)=>n+sides(p).length,0)-1)/perGrid)
   render()
   busy(false)
   if(errors)note.textContent=errors+'枚を読み込めませんでした。'
@@ -347,9 +454,9 @@ function showOptions(){
   panel.showModal()
 }
 // Low-memory export. All inputs are RGB JPEGs produced by the app's canvases.
-// Keep each JPEG as a Blob part, shared by both halves. No canvas, OCR,
-// PDF library, or contiguous copy of the complete document is required.
-function originalPDF(){
+// Share the JPEG only if both leaves are selected. A single selected
+// leaf must not embed the hidden half in the PDF image stream.
+async function originalPDF(){
  const chunks=[],offsets=[0],kids=[]
  let length=0
  // All strings here are ASCII. PDF xref entries are byte offsets.
@@ -360,7 +467,26 @@ function originalPDF(){
  push('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
  let id=3
  for(const page of pages){
-  const {blob,width,height,angle}=page
+  if(!selectedSides(page).length)continue
+  let {blob,width,height,angle}=page
+  let chosen=selectedSides(page)
+  if(chosen.length===1&&chosen[0]!==2){
+   const image=new Image(),c=document.createElement('canvas')
+   try{
+    image.src=page.url
+    await image.decode()
+    const vertical=angle%180===0,dim=vertical?width:height
+    const reverse=angle>=180
+    const split=Math.round(dim*(reverse?1-page.cut:page.cut))
+    const first=(chosen[0]===0)!==reverse
+    const start=first?0:split,length=first?split:dim-split
+    c.width=width=vertical?length:width
+    c.height=height=vertical?height:length
+    c.getContext('2d').drawImage(image,vertical?start:0,vertical?0:start,width,height,0,0,width,height)
+    blob=await jpeg(c)
+    chosen=[2]
+   }finally{image.removeAttribute('src');c.width=c.height=0}
+  }
   if(!blob.size||blob.type!=='image/jpeg'||!width||!height)throw Error('JPEG')
   const image=id++
   begin(image)
@@ -370,7 +496,7 @@ function originalPDF(){
   const scale=842/Math.max(width,height),w=width*scale,h=height*scale
   const vertical=angle%180===0
   const cut=page.cut>0&&page.cut<1?page.cut:.5
-  for(const side of sides(page)){
+  for(const side of chosen){
    const start=side===1?cut:0,end=side===0?cut:1
    const offset=angle>=180?1-end:start
    const content=id++,sheet=id++
@@ -415,7 +541,7 @@ async function photoPixels(page,reduced){
 
 async function writePhoto(pdf,page,reader,status){
  let input,reduced=false
- for(const side of sides(page)){
+ for(const side of selectedSides(page)){
   const text=effective(page,side)==='text'
   let c,data
   try{
@@ -427,6 +553,7 @@ async function writePhoto(pdf,page,reader,status){
      status.stage='紙面の補正'
      c=Scan.flatten(input,page.mesh,side,Infinity,page.stats[side])
      if(text)Scan.enhance(c)
+     c=adjustAngle(c,page.tilt[side])
      status.stage='画像の変換'
      const blob=await jpeg(c)
      if(!blob?.size)throw Error('JPEG')
@@ -465,6 +592,7 @@ async function correctedPDF(status){
  const reader=Scan.reader()
  try{
   for(const [i,page] of pages.entries()){
+   if(!selectedSides(page).length)continue
    status.index=i+1
    note.textContent='PDFを作成中… '+(pdf.getPageCount()+1)+' / '+pageCount()
    await writePhoto(pdf,page,reader,status)
@@ -476,13 +604,13 @@ async function correctedPDF(status){
 }
 
 async function saveBook(original){
- if(!pages.length||save.disabled)return
+ if(!pageCount()||save.disabled)return
  busy(true)
  if(recovery)recovery.hidden=true
  note.textContent='PDFを作成中…'
  const status={index:0,stage:'PDFの準備',read:0,missed:0,small:0}
  try{
-  const bytes=original?originalPDF():await correctedPDF(status)
+  const bytes=original?await originalPDF():await correctedPDF(status)
   report=original?'補正と文字認識を省き、元の写真を使いました。':
     (status.small?status.small+'ページは解像度を下げて保存します。':'')+
     (status.read?'検索用の文字を追加　'+status.read+'ページ。':'')+
@@ -545,4 +673,3 @@ download.onclick=()=>{
 document.querySelector('#close').onclick=()=>panel.close()
 panel.oncancel=e=>{if(choose.disabled)e.preventDefault()}
 panel.onclose=()=>{file=null}
-

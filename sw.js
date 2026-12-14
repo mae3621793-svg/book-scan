@@ -1,4 +1,4 @@
-const files=["index.html","app.js","camera.js","scan.js","manifest.webmanifest","icon-180.png","icon-192.png","icon-512.png","NOTICE.txt","jpn.traineddata","jpn_vert.traineddata","ocr-core.js","ocr-worker.js","pdf-reader.js","pdf-worker.js","tesseract.min.js","pdf-lib.min.js"], version="b32c1b1bcd03d56396d052b66fa991ca4d9e11f408a24d11b50b17b3305ce258"
+const files=["index.html","app.js","camera.js","scan.js","manifest.webmanifest","icon-180.png","icon-192.png","icon-512.png","NOTICE.txt","jpn.traineddata","jpn_vert.traineddata","ocr-core.js","ocr-worker.js","pdf-reader.js","pdf-worker.js","tesseract.min.js","pdf-lib.min.js"], version="3ec88e8bb907102317287cc6fe066c85265077d3549d6ca6a243de67f8b8884a"
 const prefix=self.registration.scope+'book-'
 const name=prefix+version
 self.oninstall=e=>e.waitUntil((async()=>{
