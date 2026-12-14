@@ -52,12 +52,15 @@ dialog button{width:100%;margin-top:12px}
 #camera #done{color:#16342d;background:#ffca71}
 #preview{position:relative;flex:1;min-height:130px;background:#03110f;overflow:hidden;border-radius:12px}
 #preview>*{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) rotate(var(--rotation,0deg));width:100%;height:100%;object-fit:contain;pointer-events:none}
+#preview #feedback{width:max-content;max-width:92%;height:auto;top:18%;text-align:center;font-size:15px;font-weight:600;color:white;background:#124840f2;border-radius:12px;padding:9px 13px}
+#preview #feedback:empty{display:none}
+#preview #feedback.warning{background:#873510}
 #camera p{text-align:center;margin:0;font-size:13px;line-height:1.5}
 #camera #state{color:#ffdb97;font-size:17px;font-weight:bold}
 #controls{display:flex;gap:10px;justify-content:center}
 #progress{height:5px;background:#294741;border-radius:5px;overflow:hidden}
 #progress div{background:#68efbe;height:100%;width:0;transition:width .1s}
-#camera #sound,#camera .orientation button{font-size:14px;padding:11px}
+#camera .orientation button{font-size:14px;padding:11px}
 #camera .orientation{display:flex;justify-content:center;gap:8px}
 #viewfinder.wide{display:grid;grid-template-columns:minmax(0,1fr) clamp(188px,30%,240px);grid-template-rows:auto auto 1fr auto auto auto;gap:6px;padding:8px}
 .wide #preview{grid-row:1/7;grid-column:1;min-height:0}
@@ -66,6 +69,9 @@ dialog button{width:100%;margin-top:12px}
 .wide .mode-name{display:none}
 #camera .wide #state{align-self:center;font-size:15px}
 #camera .wide button{font-size:14px;padding:11px 8px}
+#camera .bar button{font-size:13px;padding:12px 7px}
+#camera .wide .bar button{padding:12px 5px}
+#camera .wide .bar h2{font-size:13px;white-space:nowrap}
 #camera .wide #tip{font-size:12px}
 .wide #controls{gap:6px}
 #camera .compact #tip{display:none}
@@ -80,8 +86,8 @@ dialog button{width:100%;margin-top:12px}
 <label>写真から追加<input hidden type="file" accept="image/*" multiple></label></div></section>
 <dialog id="camera" aria-label="見開きの自動撮影">
 <div id="viewfinder">
-<div class="bar"><h2><span class="mode-name">自動撮影　</span><span id="shots">0枚</span></h2><button id="sound" aria-pressed="true">音あり</button><button id="done">完了</button></div>
-<div id="preview"><video muted autoplay playsinline></video><canvas aria-hidden="true"></canvas></div>
+<div class="bar"><h2><span class="mode-name">自動撮影　</span><span id="shots">0枚</span></h2><button id="sound" aria-pressed="true">音あり</button><button id="testSound" aria-label="撮影音を試聴">試聴</button><button id="done">完了</button></div>
+<div id="preview"><video muted autoplay playsinline></video><canvas aria-hidden="true"></canvas><output id="feedback"></output></div>
 <div class="orientation"><button id="landscape">横向き</button><button id="flip" hidden>上下反転</button></div>
 <p id="state" role="status"></p>
 <div id="progress"><div></div></div>

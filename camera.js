@@ -197,6 +197,96 @@ function updateTurn(s,frame,current){
   s.lastDelta=delta
 }
 
+// One local PCM recording for both the media element and the Web Audio fallback.
+// A short silent lead-in lets the camera-opening tap prime playback quietly.
+function makeChime(){
+  const rate=22050
+  const samples=new Float32Array(Math.round(rate*.54))
+  for(const [start,length,hz] of [[.065,.18,784],[.266,.26,1046.5]]){
+    for(let i=0;i<length*rate;i++){
+      const t=i/rate,phase=2*Math.PI*hz*t
+      const envelope=Math.min(1,t/.008,(length-t)/.065)*Math.exp(-3*t)
+      samples[Math.round(start*rate)+i]=envelope*(.56*Math.sin(phase)+.09*Math.sin(2*phase))
+    }
+  }
+  const bytes=new ArrayBuffer(44+samples.length*2)
+  const view=new DataView(bytes)
+  function tag(i,text){for(const c of text)view.setUint8(i++,c.charCodeAt(0))}
+  tag(0,'RIFF')
+  view.setUint32(4,bytes.byteLength-8,true)
+  tag(8,'WAVEfmt ')
+  view.setUint32(16,16,true)
+  view.setUint16(20,1,true)
+  view.setUint16(22,1,true)
+  view.setUint32(24,rate,true)
+  view.setUint32(28,rate*2,true)
+  view.setUint16(32,2,true)
+  view.setUint16(34,16,true)
+  tag(36,'data')
+  view.setUint32(40,bytes.byteLength-44,true)
+  samples.forEach((v,i)=>view.setInt16(44+i*2,Math.round(32767*v),true))
+  return {rate,samples,wav:new Blob([bytes],{type:'audio/wav'})}
+}
+
+function createFeedbackSound(){
+  const {rate,samples,wav}=makeChime()
+  let player,url,context,buffer,source,attempt=0
+  try{
+    player=new Audio()
+    player.preload='auto'
+    url=URL.createObjectURL(wav)
+    player.src=url
+  }catch{player=null}
+  function prepare(){
+    // Called synchronously within a user gesture, before camera permission.
+    try{
+      if(!context||context.state==='closed'){
+        const AudioEngine=window.AudioContext||window.webkitAudioContext
+        context=new AudioEngine()
+        buffer=context.createBuffer(1,samples.length,rate)
+        buffer.getChannelData(0).set(samples)
+      }
+      if(context.state!=='running')context.resume().catch(()=>{})
+    }catch{context=null}
+  }
+  function stop(){
+    attempt++
+    player?.pause()
+    if(source){source.stop();source=null}
+  }
+  async function play(prime=false){
+    const id=++attempt
+    let timer
+    try{
+      if(!player)throw new Error('No media playback')
+      player.currentTime=0
+      await Promise.race([player.play(),new Promise((_,reject)=>{timer=setTimeout(reject,800)})])
+      if(prime&&attempt===id)player.pause()
+    }catch{
+      if(attempt!==id)return
+      player?.pause()
+      if(prime)return
+      if(!context)throw new Error('No audio output')
+      clearTimeout(timer)
+      if(context.state!=='running'){
+        await Promise.race([context.resume(),new Promise((_,reject)=>{timer=setTimeout(reject,700)})])
+      }
+      if(attempt!==id)return
+      if(context.state!=='running')throw new Error('Audio suspended')
+      source=context.createBufferSource()
+      source.buffer=buffer
+      source.connect(context.destination)
+      source.start()
+    }finally{clearTimeout(timer)}
+  }
+  function close(){
+    stop()
+    if(url)URL.revokeObjectURL(url)
+    context?.close().catch(()=>{})
+  }
+  return {prepare,play,stop,close}
+}
+
 ;(()=>{
   const el=id=>document.getElementById(id)
   const camera=el('camera'),video=camera.querySelector('video')
@@ -207,7 +297,8 @@ function updateTurn(s,frame,current){
   const ctx=preview.getContext('2d',{willReadFrequently:true})
   const start=el('auto'),snap=el('snap'),pause=el('pause'),done=el('done')
   const state=el('state'),bar=el('progress').firstElementChild,sound=el('sound')
-  let session=null,audio
+  const testSound=el('testSound'),feedback=el('feedback')
+  let session=null
   const hold=1300
   function message(text,fraction=0){
     if(state.textContent!==text)state.textContent=text
@@ -377,16 +468,22 @@ function updateTurn(s,frame,current){
   function controls(disabled){
     landscape.disabled=flip.disabled=pause.disabled=snap.disabled=disabled
   }
-  function chime(){
-    if(!audio||sound.getAttribute('aria-pressed')!=='true')return
-    const tone=audio.createOscillator(),gain=audio.createGain()
-    const time=audio.currentTime
-    tone.frequency.value=880
-    gain.gain.setValueAtTime(.1,time)
-    gain.gain.exponentialRampToValueAtTime(.001,time+.18)
-    tone.connect(gain).connect(audio.destination)
-    tone.start()
-    tone.stop(time+.19)
+  const enabled=()=>sound.getAttribute('aria-pressed')==='true'
+  function notify(s,text,warning=false){
+    clearTimeout(s.notice)
+    feedback.classList.toggle('warning',warning)
+    feedback.textContent=text
+    s.notice=setTimeout(()=>{feedback.textContent=''},warning?4200:950)
+  }
+  function chime(s,preview=false){
+    if(!enabled())return
+    if(preview){
+      s.audio.prepare()
+      notify(s,'撮影音の試聴')
+    }
+    s.audio.play().catch(()=>{
+      if(s===session&&enabled())notify(s,'音を再生できません。「試聴」で再試行してください。',true)
+    })
   }
   async function capture(s,frame){
     if(!frame||s.taking||session!==s)return
@@ -413,7 +510,8 @@ function updateTurn(s,frame,current){
       s.lastDelta=0
       s.print=readingArea(frame.gray,frame.w,frame.h,s.lastBox)
       message(s.count+'枚目を撮影しました',1)
-      try{chime()}catch{}
+      notify(s,'✓ '+s.count+'枚目を撮影しました')
+      chime(s)
     }catch{
       message('撮影できませんでした。再度お試しください')
     }finally{
@@ -432,6 +530,9 @@ function updateTurn(s,frame,current){
     if(!s)return
     session=null
     clearInterval(s.timer)
+    clearTimeout(s.notice)
+    feedback.textContent=''
+    s.audio.close()
     s.stream?.getTracks().forEach(track=>track.stop())
     video.srcObject=null
     pen.clearRect(0,0,overlay.width,overlay.height)
@@ -439,7 +540,6 @@ function updateTurn(s,frame,current){
     render()
     if(reason)note.textContent=reason
     else if(s.count)note.textContent=s.count+'枚追加しました。PDFを保存してください。'
-    if(audio){audio.close().catch(()=>{});audio=null}
   }
   start.onclick=async()=>{
     if(session||document.body.classList.contains('busy'))return
@@ -451,10 +551,11 @@ function updateTurn(s,frame,current){
     message('カメラを起動中…')
     camera.showModal()
     layout()
-    try{
-      audio=new AudioContext()
-      audio.resume().catch(()=>{})
-    }catch{}
+    s.audio=createFeedbackSound()
+    if(enabled()){
+      s.audio.prepare()
+      s.audio.play(true)
+    }
     try{
       const stream=await navigator.mediaDevices.getUserMedia({
         audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1920},aspectRatio:{ideal:4/3}}
@@ -473,12 +574,18 @@ function updateTurn(s,frame,current){
       if(session===s)finish(e.name==='NotAllowedError'?'カメラの使用を許可してから、もう一度お試しください。':'カメラを開けませんでした。手動撮影をお試しください。')
     }
   }
-  sound.onclick=()=>{
-    const on=sound.getAttribute('aria-pressed')!=='true'
+  function setSound(on){
     sound.setAttribute('aria-pressed',String(on))
     sound.textContent=on?'音あり':'消音'
-    if(on)audio?.resume().catch(()=>{})
+    testSound.disabled=!on
+    if(on)chime(session,true)
+    else{
+      session.audio.stop()
+      notify(session,'消音にしました')
+    }
   }
+  sound.onclick=()=>setSound(!enabled())
+  testSound.onclick=()=>chime(session,true)
   pause.onclick=()=>{
     session.paused=!session.paused
     pause.textContent=session.paused?'再開':'一時停止'
