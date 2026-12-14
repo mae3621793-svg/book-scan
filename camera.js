@@ -500,7 +500,7 @@ function createFeedbackSound(){
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.94))
       if(session!==s)return
       if(!blob)throw new Error('No image')
-      appendPhoto(blob,true,frame.spine?frame.spine.x/frame.w:.5)
+      appendPhoto(blob,canvas,frame)
       el('shots').textContent=++s.count+'枚'
       s.lastBox=frame.box??{l:frame.w*.12,r:frame.w*.88,t:frame.h*.1,b:frame.h*.9,fold:frame.w*.5}
       s.lastWidth=frame.w

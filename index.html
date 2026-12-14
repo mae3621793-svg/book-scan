@@ -21,6 +21,19 @@ article .thumb span{border-bottom:1px solid #a6c1b9}
 #format label,#editor label{background:none;color:inherit;padding:0;margin:0;text-align:left;font-size:14px}
 #order{width:100%;font:inherit;color:#124840;background:#eff4f2;padding:10px;border:none;border-radius:8px;margin:8px 0}
 #format p{margin:0;font-size:12px}
+article{flex-wrap:wrap}
+article .kind{width:100%;font-size:13px;padding:8px;line-height:1.45;text-align:left}
+#format .option{display:flex;gap:7px;align-items:center;margin:10px 0}
+#format input,#editor input[type=checkbox]{width:20px;height:20px;accent-color:#124840}
+#format .pdfInput,#editor #resetFrame{background:#eff4f2;text-align:center;padding:11px;border-radius:10px;margin:10px 0}
+#editor #resetFrame{color:#124840;font-size:14px}
+#editor select{flex:1;min-width:0;height:38px;font:inherit;background:#eff4f2;border:0;border-radius:8px;color:#124840}
+#editor p{font-size:13px}
+#splitPhoto{touch-action:none}
+#editResults{display:flex;gap:6px}
+#editResults canvas{min-width:0;max-width:100%;align-self:flex-start;height:auto}
+#editor .actions{position:sticky;bottom:0;background:white;padding-bottom:6px}
+#editor .actions button{padding:12px 2px;font-size:14px}
 #editor{width:min(96%,700px);padding:18px}
 #splitPhoto{display:block;max-width:100%;max-height:45vh;max-height:45dvh;margin:0 auto 12px}
 #editor label{display:flex;align-items:center;gap:8px;margin:10px 0}
@@ -80,6 +93,7 @@ dialog button{width:100%;margin-top:12px}
 @media(max-width:350px){#camera h2{font-size:14px}#camera .bar{gap:4px}}
 </style>
 <header><img src="icon-180.png" width="36" alt="">本のスキャナ<small id="status">オフライン準備中</small></header>
+<input type="file" accept="application/pdf" hidden id="pdfInput">
 <section><h1>本を撮って、PDFに。</h1><p>ページ全体が入るように撮影してください。<br>画像はこの端末内だけで処理します。</p>
 <button id="auto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5Q7 3 12 6Q17 3 22 5V20Q17 18 12 21Q7 18 2 20ZM12 6V21"/></svg>見開きを自動撮影</button>
 <div class="sources"><label>手動で撮影<input hidden type="file" accept="image/*" capture="environment"></label>
@@ -96,23 +110,38 @@ dialog button{width:100%;margin-top:12px}
 </div>
 </dialog>
 <div id="format">
+<label class="pdfInput" for="pdfInput">スキャンPDFから追加</label>
 <label for="order">見開きの保存方法</label>
 <select id="order">
 <option value="rtl">左右に分割　右 → 左（縦書き）</option>
 <option value="ltr">左右に分割　左 → 右（横書き）</option>
 <option value="whole">見開きのまま保存</option>
 </select>
-<p id="formatHint">写真をタップすると、分割位置を調整できます。</p>
+<label for="styleMode">ページの自動判別</label>
+<select id="styleMode" style="width:100%;padding:10px;background:#eff4f2;color:#124840;border:0;border-radius:8px;font:inherit;margin:8px 0">
+<option value="auto">自動（文字／図・写真）</option>
+<option value="text">すべて文字補正</option>
+<option value="color">すべてカラー</option>
+<option value="original">補正なし（元の写真）</option>
+</select>
+<label class="option"><input type="checkbox" id="ocr" checked>文字ページを検索可能にする</label>
+<p>文字は影を薄くして日本語を認識し、図・写真はカラーで残します。文字認識には時間がかかります。</p>
+<p id="formatHint"></p>
 </div>
 <h2 id="count"></h2><main></main>
 <dialog id="editor" aria-labelledby="editTitle">
-<h2 id="editTitle">分割位置を確認</h2>
+<h2 id="editTitle">紙面と判定を確認</h2>
+<p>黄色の丸を紙の端や折り目に合わせます。判定はページごとに変更できます。</p>
 <canvas id="splitPhoto" aria-label="分割位置のプレビュー"></canvas>
 <label><input id="divide" type="checkbox">この写真を左右に分割する</label>
 <div id="fine">
 <label for="cut">線を折り目に合わせてください</label>
 <input type="range" id="cut" min="20" max="80" step="0.1">
 </div>
+<button id="resetFrame">枠を写真全体に戻す</button>
+<div id="types"></div>
+<p id="frameNote" role="status"></p>
+<div id="editResults"></div>
 <div class="actions"><button id="back">キャンセル</button><button id="apply">決定</button></div>
 </dialog>
 <p id="note" role="status"></p>
@@ -128,7 +157,7 @@ dialog button{width:100%;margin-top:12px}
 <p id="result" role="status"></p>
 <button id="close">ページ一覧に戻る</button>
 </dialog>
-<script src="pdf-lib.min.js"></script><script src="app.js"></script><script src="camera.js"></script></html>
+<script src="pdf-lib.min.js"></script><script src="scan.js"></script><script src="tesseract.min.js"></script><script src="app.js"></script><script src="camera.js"></script></html>
 
 
 
