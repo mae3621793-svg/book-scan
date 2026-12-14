@@ -191,11 +191,24 @@ function busy(value){
   document.querySelector('#auto').disabled=value
   save.disabled=value||!pageCount()
 }
-function appendPhoto(blob,image,frame=null,fromPDF=false){
+function storePhoto(blob,image,state){
+  const page={selected:[true,true,true],tilt:[0,0,0],straighten:true,erase:true,blob,width:image.width,height:image.height,url:URL.createObjectURL(blob),angle:0,...state}
+  pages.push(page)
+  return page
+}
+function appendPhoto(blob,image,fromPDF=false){
   if(!blob)throw Error('画像の作成に失敗しました')
-  const state=Scan.initial(image,frame,0,true,{single:fromPDF&&image.width<=image.height})
-  if(frame&&order.value==='whole')order.value='rtl'
-  pages.push({selected:[true,true,true],tilt:[0,0,0],straighten:true,erase:true,blob,width:image.width,height:image.height,url:URL.createObjectURL(blob),angle:0,...state})
+  storePhoto(blob,image,Scan.initial(image,null,0,true,{single:fromPDF&&image.width<=image.height}))
+}
+// Acknowledge the shutter only after keeping the full JPEG. The uncorrected
+// split remains usable even if the device runs out of memory during analysis.
+function storeCapture(blob,image,frame){
+  const cut=frame.spine?frame.spine.x/frame.w:.5
+  if(order.value==='whole')order.value='rtl'
+  return storePhoto(blob,image,{
+    split:true,cut,mesh:Scan.rectangle(cut),choices:['auto','auto','auto'],
+    stats:[0,1,2].map(()=>({type:'color'}))
+  })
 }
 const sideName=['左','右','全体']
 function effective(page,side){
@@ -386,7 +399,7 @@ async function importPDF(file){
     const viewport=page.getViewport({scale:2400/Math.max(rect.width,rect.height)})
     c.width=Math.ceil(viewport.width);c.height=Math.ceil(viewport.height)
     await page.render({canvasContext:c.getContext('2d'),viewport}).promise
-    appendPhoto(await jpeg(c),c,null,true)
+    appendPhoto(await jpeg(c),c,true)
    }catch{failures++}finally{page?.cleanup();c.width=c.height=0}
   }
  }finally{await task.destroy()}

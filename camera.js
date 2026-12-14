@@ -189,12 +189,77 @@ function updateTurn(s,frame,current){
   if(!s.lastBox||s.moved)return
   // A rotation can change the dimensions while the camera stays open.
   // Never apply stale pixel coordinates to a new frame size.
-  const sameSize=frame.w===s.lastWidth&&frame.h===s.lastHeight
+  const sameSize=frame.w===s.lastFrame.w&&frame.h===s.lastFrame.h
   const sample=sameSize?readingArea(frame.gray,frame.w,frame.h,s.lastBox):current
   if(!sample)return
   const delta=difference(s.print,sample)
   if(delta>13 || (delta>6 && s.lastDelta>6))s.moved=true
   s.lastDelta=delta
+}
+
+// After a small nudge the same lines can move between sample points.
+// Match local contrasts on each leaf, allowing for translation and
+// rounding of the detected edges. A change on either side is enough.
+function sameSpread(a,b){
+  if(!a?.box||!b.box||a.w!==b.w||a.h!==b.h)return false
+  const {l,r,t,b:bottom,fold}=a.box,w=a.w
+  const dx=Math.round((b.box.l+b.box.r-l-r)/2)
+  const dy=Math.round((b.box.t+b.box.b-t-bottom)/2)
+  if(Math.abs(dx)>.06*w||Math.abs(dy)>.06*a.h)return false
+  const smooth=(d,p)=>2*d[p]+d[p-1]+d[p+1]+d[p-w]+d[p+w]
+  const local=(d,p)=>smooth(d,p)-smooth(d,p+4*w+3)
+  function matches(start,end){
+    for(let j=dy-1;j<=dy+1;j++)for(let i=dx-1;i<=dx+1;i++){
+      const offset=j*w+i
+      let ab=0,aa=0,bb=0
+      for(let y=Math.round(t+.13*(bottom-t));y<bottom-.13*(bottom-t);y+=3){
+        for(let x=Math.round(start);x<end;x+=3){
+          const p=y*w+x,q=p+offset
+          if(q<w||q+5*w+3>=b.gray.length)continue
+          const u=local(a.gray,p),v=local(b.gray,q)
+          ab+=u*v;aa+=u*u;bb+=v*v
+        }
+      }
+      if(ab>.54*Math.sqrt(aa*bb)&&aa>bb*.5&&bb>aa*.5)return true
+    }
+    return false
+  }
+  return matches(l+.10*(r-l),fold-w*.045)&&matches(fold+w*.045,r-.10*(r-l))
+}
+
+// Test the concentration of contrast across 4 px in a larger preview.
+// One abrupt step gives 1, a smooth ramp about .25. Use both axes so
+// horizontal and vertical type, or a diagram, can provide the edges.
+function measureDetail(gray,w,h,box,scale,right){
+  const {l,r,t,b,fold}=box
+  const x0=Math.round(((right?fold:l)+3)*scale)
+  const x1=Math.round(((right?r:fold)-3)*scale)-4
+  const y0=Math.round((t+4)*scale),y1=Math.min(h-4,Math.round((b-4)*scale)-4)
+  let detail=0,weight=0,brightness=0,count=0
+  function edge(p,d){
+    const range=Math.abs(gray[p]-gray[p+4*d])
+    if(range<36)return
+    let peak=0
+    for(let k=0;k<4;k++,p+=d)peak=Math.max(peak,Math.abs(gray[p]-gray[p+d]))
+    detail+=Math.min(peak,range)
+    weight+=range
+  }
+  for(let y=y0;y<y1;y+=3){
+    for(let x=x0;x<x1;x+=3){
+      const p=y*w+x
+      brightness+=gray[p]
+      count++
+      edge(p,1);edge(p,w)
+    }
+  }
+  // For a mostly blank leaf use its outside edge, not the gutter shadow.
+  if(weight<10000){
+    const x=Math.round((right?r:l)*scale)
+    for(let y=y0;y<y1;y+=2){
+      for(let j=Math.max(0,x-12);j<Math.min(w-4,x+12);j++)edge(y*w+j,1)
+    }
+  }
+  return {sharpness:weight>=8000?detail/weight:null,light:brightness/count}
 }
 
 // One local PCM recording for both the media element and the Web Audio fallback.
@@ -299,7 +364,9 @@ function createFeedbackSound(){
   const state=el('state'),bar=el('progress').firstElementChild,sound=el('sound')
   const testSound=el('testSound'),feedback=el('feedback')
   let session=null
-  const hold=1300
+  const hold=520,minSamples=7
+  const probe=document.createElement('canvas')
+  const detail=probe.getContext('2d',{willReadFrequently:true})
   function message(text,fraction=0){
     if(state.textContent!==text)state.textContent=text
     bar.style.width=Math.min(100,100*fraction)+'%'
@@ -307,6 +374,10 @@ function createFeedbackSound(){
   function reset(s){
     s.anchor=null
     s.since=0
+    s.samples=0
+    s.sharp=0
+    s.focus=null
+    s.focusAt=-Infinity
   }
   // The display can rotate before the video track, or stay locked in portrait.
   // In locked mode rotate the entire UI and counter-rotate the incoming pixels.
@@ -326,8 +397,7 @@ function createFeedbackSound(){
       s.geometry=key
       s.rotation=rotation
       reset(s)
-      s.previous=null
-      s.until=performance.now()+300
+      s.greenAt=0
       finder.style.width=(turn?height:width)+'px'
       finder.style.height=(turn?width:height)+'px'
       finder.style.left=finder.style.top=turn?'50%':'0'
@@ -430,40 +500,113 @@ function createFeedbackSound(){
       preview.width=w
       preview.height=h
       reset(s)
-      s.previous=null
+      s.greenAt=0
     }
     project(ctx,s.rotation)
     const stand=new Uint8Array(w*h)
     const gray=luminance(ctx,w,h,stand)
     return {gray,w,h,width,height,rotation:s.rotation,...inspectSpread(gray,w,h,stand)}
   }
+  function focusReady(s,frame,now){
+    const {width,height,w,box,rotation}=frame
+    const k=Math.min(1,1024/Math.max(width,height))
+    const W=Math.round(width*k),H=Math.round(height*k)
+    if(probe.width!==W||probe.height!==H){probe.width=W;probe.height=H}
+    project(detail,rotation)
+    const gray=luminance(detail,W,H)
+    const scores=[false,true].map(right=>measureDetail(gray,W,H,box,W/w,right))
+    // An unprinted or very low-contrast area cannot give a reliable score.
+    // Accept it if stable rather than requiring letters on both pages.
+    const soft=scores.some(({sharpness:x})=>x!==null&&x<.40)
+    // The motion signature removes mean brightness. Also wait for the
+    // camera's exposure to settle when it first sees white paper.
+    const changing=s.focus&&scores.some(({sharpness:x,light},i)=>{
+      const prev=s.focus[i]
+      return Math.abs(light-prev.light)>9||
+        (x!==null&&prev.sharpness!==null&&Math.abs(x-prev.sharpness)>.07)
+    })
+    s.focus=scores
+    s.focusAt=now
+    s.sharp=soft?0:changing?1:s.sharp+1
+    return s.sharp>=2
+  }
   function tick(s){
     if(s!==session||s.taking)return
     const frame=analyze(s)
-    if(!frame){reset(s);return}
+    if(!frame){reset(s);s.greenAt=0;return}
     const {gray,w,h,box}=frame
     const now=performance.now()
-    // Exclude hands at the outer edges from the stillness check.
     const sample=box?readingArea(gray,w,h,box):null
-    const motion=difference(sample,s.previous)
-    s.previous=sample
-    const ready=box?.centered&&!s.paused
-    draw(w,h,box,frame.spine,ready,frame.missing)
     if(s.locked)updateTurn(s,frame,sample)
-    if(s.paused){message('自動撮影を一時停止中');return}
-    if(now<s.until)return
-    if(!ready||motion>6||difference(sample,s.anchor)>8)reset(s)
-    if(!ready){message(frame.hint);return}
-    if(s.locked && (!s.moved || difference(s.print,sample)<5)){
+    const duplicate=s.locked&&(!s.moved||difference(s.print,sample)<5||sameSpread(s.lastFrame,frame))
+    const ready=box?.centered&&!s.paused&&!duplicate
+    draw(w,h,box,frame.spine,ready,frame.missing)
+    if(!ready){
       reset(s)
-      message('撮影済みです。次のページを開いてください')
+      s.greenAt=0
+      if(s.paused)message('自動撮影を一時停止中')
+      else if(!box?.centered)message(frame.hint)
+      else message('撮影済みです。次のページを開いてください')
       return
     }
-    if(motion>6){message('そのまま静止してください');return}
-    if(!s.anchor){s.anchor=sample;s.since=now}
+    if(!s.greenAt){
+      s.greenAt=now
+      if(!feedback.classList.contains('warning'))feedback.textContent=''
+    }
+    // Normalising both pages to the fold can hide a slow drift of the
+    // whole book. Require both the print AND the outline to hold still.
+    if(s.anchor&&(now-s.checked>220||difference(sample,s.previous)>6||
+       difference(sample,s.anchor)>8||
+       ['l','r','t','b','fold'].some(k=>Math.abs(box[k]-s.outline[k])>2))){
+      reset(s)
+    }
+    if(!s.anchor){
+      s.anchor=sample
+      s.outline=box
+      s.since=now
+    }
+    s.previous=sample
+    s.checked=now
+    s.samples++
     const elapsed=now-s.since
-    message('そのまま静止してください',elapsed/hold)
-    if(elapsed>=hold)capture(s,frame)
+    const settled=elapsed>=hold&&s.samples>=minSamples
+    // Only probe the sharper image once stable, and again on the exact
+    // frame being captured. Never reuse an earlier frame for the PDF.
+    if(elapsed>=hold*.5&&(now-s.focusAt>=140||(settled&&s.sharp>=2))){
+      const clear=focusReady(s,frame,now)
+      if(settled&&clear){capture(s,frame,true);return}
+    }
+    if(s.focus&&(!s.sharp||settled)){
+      message(elapsed>1800?'照明とピントを確認してください':'明るさとピントを確認中です',.9)
+      return
+    }
+    message('そのまま静止してください',Math.min(.9,elapsed/hold,s.samples/minSamples))
+  }
+  // Count distinct camera frames when available. Do not let a stalled
+  // video or a delayed timer count as a whole interval of stillness.
+  function watch(s){
+    const run=()=>{
+      if(s!==session||s.taking)return
+      try{tick(s)}catch{finish('カメラの映像を読み取れませんでした。手動撮影をお試しください。')}
+    }
+    if(!video.requestVideoFrameCallback){
+      let previous=-1
+      s.timer=setInterval(()=>{
+        if(video.currentTime===previous)return
+        previous=video.currentTime
+        run()
+      },55)
+      return
+    }
+    const next=now=>{
+      if(s!==session)return
+      s.callback=video.requestVideoFrameCallback(next)
+      if(now-s.lastTick<(s.greenAt?43:90))return
+      s.lastTick=now
+      run()
+    }
+    s.lastTick=-Infinity
+    s.callback=video.requestVideoFrameCallback(next)
   }
   function controls(disabled){
     landscape.disabled=flip.disabled=pause.disabled=snap.disabled=disabled
@@ -485,7 +628,7 @@ function createFeedbackSound(){
       if(s===session&&enabled())notify(s,'音を再生できません。「試聴」で再試行してください。',true)
     })
   }
-  async function capture(s,frame){
+  async function capture(s,frame,auto=false){
     if(!frame||s.taking||session!==s)return
     s.taking=true
     controls(true)
@@ -499,37 +642,55 @@ function createFeedbackSound(){
       project(canvas.getContext('2d'),frame.rotation)
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.94))
       if(session!==s)return
-      if(!blob)throw new Error('No image')
-      appendPhoto(blob,canvas,frame)
+      if(!blob?.size)throw new Error('No image')
+      const page=storeCapture(blob,canvas,frame)
       el('shots').textContent=++s.count+'枚'
       s.lastBox=frame.box??{l:frame.w*.12,r:frame.w*.88,t:frame.h*.1,b:frame.h*.9,fold:frame.w*.5}
-      s.lastWidth=frame.w
-      s.lastHeight=frame.h
+      s.lastFrame=frame
       s.locked=true
       s.moved=false
       s.lastDelta=0
       s.print=readingArea(frame.gray,frame.w,frame.h,s.lastBox)
-      message(s.count+'枚目を撮影しました',1)
-      notify(s,'✓ '+s.count+'枚目を撮影しました')
+      const duration=auto&&s.greenAt?'　'+((performance.now()-s.greenAt)/1000).toFixed(2)+'秒':''
+      message('次のページを開いてください',1)
+      notify(s,'✓ '+s.count+'枚目を撮影'+duration)
       chime(s)
+      draw(frame.w,frame.h,frame.box,frame.spine,false,frame.missing)
+      // Give the browser time to paint and start playback before deskew,
+      // classification and finger removal. Use the same full-res canvas.
+      await new Promise(resolve=>setTimeout(resolve,32))
+      try{
+        Object.assign(page,Scan.initial(canvas,frame,0,true))
+      }catch{
+        s.unprocessed=true
+        notify(s,'元の画像を保持しました。補正を確認してください。',true)
+      }
     }catch{
       message('撮影できませんでした。再度お試しください')
     }finally{
       canvas.width=canvas.height=0
       if(session===s){
         reset(s)
-        s.until=performance.now()+1100
+        s.greenAt=0
         s.taking=false
         done.disabled=false
         controls(false)
+        if(s.stopReason)finish(s.stopReason)
       }
     }
   }
   function finish(reason){
     const s=session
     if(!s)return
+    if(s.taking){
+      s.stopReason=reason||'カメラを停止しました。'
+      s.stream?.getTracks().forEach(track=>track.stop())
+      return
+    }
     session=null
     clearInterval(s.timer)
+    if(s.callback!=null)video.cancelVideoFrameCallback?.(s.callback)
+    probe.width=probe.height=0
     clearTimeout(s.notice)
     feedback.textContent=''
     s.audio.close()
@@ -540,11 +701,12 @@ function createFeedbackSound(){
     if(s.count)grid=Math.floor((pages.reduce((n,p)=>n+sides(p).length,0)-1)/perGrid)
     render()
     if(reason)note.textContent=reason
+    else if(s.unprocessed)note.textContent='補正できなかった写真を元の画質で保持しました。画像をタップして確認してください。'
     else if(s.count)note.textContent=s.count+'枚撮影しました。保存するページを選んでください。'
   }
   start.onclick=async()=>{
     if(session||document.body.classList.contains('busy'))return
-    const s=session={count:0,paused:false,taking:false,until:0,forced:true,reverse:false,inverted:false}
+    const s=session={count:0,paused:false,taking:false,greenAt:0,forced:true,reverse:false,inverted:false}
     el('shots').textContent='0枚'
     pause.textContent='一時停止'
     done.disabled=false
@@ -568,9 +730,7 @@ function createFeedbackSound(){
       await video.play()
       if(session!==s)return
       controls(false)
-      s.timer=setInterval(()=>{
-        try{tick(s)}catch{finish('カメラの映像を読み取れませんでした。手動撮影をお試しください。')}
-      },125)
+      watch(s)
     }catch(e){
       if(session===s)finish(e.name==='NotAllowedError'?'カメラの使用を許可してから、もう一度お試しください。':'カメラを開けませんでした。手動撮影をお試しください。')
     }
@@ -590,6 +750,7 @@ function createFeedbackSound(){
   pause.onclick=()=>{
     session.paused=!session.paused
     pause.textContent=session.paused?'再開':'一時停止'
+    session.greenAt=0
     reset(session)
   }
   snap.onclick=()=>capture(session,analyze(session))
