@@ -112,6 +112,14 @@ dialog button{width:100%;margin-top:12px}
 #camera .compact{grid-template-rows:auto auto 1fr auto auto}
 .compact #preview{grid-row:1/6}
 @media(max-width:350px){#camera h2{font-size:14px}#camera .bar{gap:4px}}
+#openReader{margin:-9px 0 18px;width:100%;display:flex;align-items:center;justify-content:center;gap:8px;background:#e5ede6;color:#124840}
+#readerPanel{inset:0;margin:0;max-width:none;max-height:none;width:100%;height:100%;height:100dvh;padding:0;border-radius:0;background:#f7f6ee;overflow:hidden}
+#readerPanel iframe{display:block;width:100%;height:100%;border:none}
+#readerPanel iframe[hidden]{display:none}
+#readerPanel div{padding:32px}
+#readerPanel button:focus-visible{outline:3px solid #c3760e}
+body:has(#readerPanel[open]){overflow:hidden}
+#listenExport{background:#ffca71;color:#124840}
 </style>
 <header><img src="icon-180.png" width="36" alt="">本のスキャナ<small id="status">オフライン準備中</small></header>
 <input type="file" accept="application/pdf" hidden id="pdfInput">
@@ -119,6 +127,11 @@ dialog button{width:100%;margin-top:12px}
 <button id="auto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5Q7 3 12 6Q17 3 22 5V20Q17 18 12 21Q7 18 2 20ZM12 6V21"/></svg>見開きを自動撮影</button>
 <div class="sources"><label>手動で撮影<input hidden type="file" accept="image/*" capture="environment"></label>
 <label>写真から追加<input hidden type="file" accept="image/*" multiple></label></div></section>
+<button id="openReader"><img src="./reader-icon.svg" width="27" height="27" alt="">PDFを聴く</button>
+<dialog id="readerPanel" aria-label="PDFを聴く">
+<div><p role="status">読み上げ画面を開いています…</p><button id="cancelReader">スキャナに戻る</button></div>
+<iframe id="readerFrame" title="本を聴く" allow="autoplay" hidden></iframe>
+</dialog>
 <dialog id="camera" aria-label="見開きの自動撮影">
 <div id="viewfinder">
 <div class="bar"><h2><span class="mode-name">自動撮影　</span><span id="shots">0枚</span></h2><button id="sound" aria-pressed="true">音あり</button><button id="testSound" aria-label="撮影音を試聴">試聴</button><button id="done">完了</button></div>
@@ -193,6 +206,7 @@ dialog button{width:100%;margin-top:12px}
 <button id="choose">保存先を選ぶ</button>
 <button id="share">共有</button>
 <button id="download">通常のダウンロード</button>
+<button id="listenExport">このPDFを聴く</button>
 <p id="result" role="status"></p>
 <button id="close">ページ一覧に戻る</button>
 </dialog>

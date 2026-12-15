@@ -686,3 +686,35 @@ download.onclick=()=>{
 document.querySelector('#close').onclick=()=>panel.close()
 panel.oncancel=e=>{if(choose.disabled)e.preventDefault()}
 panel.onclose=()=>{file=null}
+
+// Load the optional reader on demand. The original scan and export
+// dialog remain mounted, and no file is placed in a URL.
+{
+ const dialog=document.getElementById('readerPanel')
+ const frame=document.getElementById('readerFrame')
+ const pending=dialog.querySelector('div')
+ let chosen
+ function listen(pdf){
+   if(document.body.classList.contains('busy')||dialog.open)return
+   chosen=pdf
+   frame.hidden=true;pending.hidden=false
+   dialog.showModal()
+   frame.src='./reader.html?embed=1'
+ }
+ document.getElementById('openReader').onclick=()=>listen(null)
+ document.getElementById('listenExport').onclick=()=>listen(file)
+ document.getElementById('cancelReader').onclick=()=>dialog.close()
+ window.addEventListener('message',event=>{
+   if(!dialog.open||event.origin!==location.origin||event.source!==frame.contentWindow)return
+   if(event.data?.type==='listen-ready'){
+     pending.hidden=true;frame.hidden=false
+     if(chosen)frame.contentWindow.postMessage({type:'listen-open',file:chosen},location.origin)
+     chosen=null
+     frame.focus()
+   }else if(event.data?.type==='listen-close')dialog.close()
+ })
+ dialog.onclose=()=>{
+   chosen=null
+   frame.removeAttribute('src')
+ }
+}

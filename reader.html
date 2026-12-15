@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ja">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+ <meta name="theme-color" content="#f7f6ee">
+ <meta name="apple-mobile-web-app-capable" content="yes">
+ <title>本を聴く ｜ PDF読み上げ</title>
+ <link rel="manifest" href="./reader.webmanifest">
+ <link rel="icon" href="./reader-icon.svg" type="image/svg+xml">
+ <link rel="apple-touch-icon" href="./reader-180.png">
+ <link rel="stylesheet" href="./reader.css">
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="defs" aria-hidden="true">
+ <symbol id="i-tune" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
+ <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8m-8 4h6"/></symbol>
+ <symbol id="i-folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zm0 3h20"/></symbol>
+ <symbol id="i-mark" viewBox="0 0 24 24"><path d="M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-5-7 5z"/></symbol>
+ <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-17v14M21 9v6"/></symbol>
+ <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+ <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+ <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4v16l14-8Z" fill="currentColor"/></symbol>
+ <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4.2"/></symbol>
+ <symbol id="i-prev" viewBox="0 0 24 24"><path d="M5 5v14m14-1L9 12l10-6z" fill="currentColor"/></symbol>
+ <symbol id="i-skip" viewBox="0 0 24 24"><path d="M19 5v14M5 6l10 6-10 6z" fill="currentColor"/></symbol>
+ <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 15-1 6 6-1L21 8l-5-5zm9-9 5 5M13 21h8"/></symbol>
+ <symbol id="i-x" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
+</svg>
+<header class="wrap">
+ <button id="return" class="link" hidden><svg><use href="#i-back"/></svg>スキャナ</button>
+ <button id="library" class="link" hidden><svg><use href="#i-back"/></svg>本を選ぶ</button>
+ <div class="brand"><img src="./reader-icon.svg" width="36" height="36" alt="">本を聴く</div>
+ <button id="settings" class="round"><svg><use href="#i-tune"/></svg>声の設定</button>
+</header>
+<main class="wrap">
+ <p id="alert" role="alert" hidden></p>
+ <section id="shelf" aria-label="本を開く">
+  <button id="last" class="row" hidden>
+   <span class="mark"><svg><use href="#i-mark"/></svg></span>
+   <span class="grow"><span id="lastTitle"></span><b id="lastName"></b><small id="lastPlace"></small></span>
+   <svg><use href="#i-next"/></svg>
+  </button>
+  <section class="hero">
+   <img id="cover" src="./reader-art.svg" width="320" height="186" alt="">
+   <h1>PDFを、日本語の音声で。</h1>
+   <p>画像の文字も認識し、図表や写真を<br>飛ばしながら本文を読み上げます。</p>
+   <div class="loaders">
+    <button id="pick" class="primary"><svg><use href="#i-file"/></svg>PDFを選ぶ</button>
+    <button id="pickDir" class="outlined"><svg><use href="#i-folder"/></svg>フォルダーを選ぶ</button>
+    <input id="files" type="file" accept=".pdf,application/pdf" multiple hidden>
+    <input id="folder" type="file" webkitdirectory multiple hidden>
+   </div>
+   <p class="hint" id="dirHint"></p>
+  </section>
+  <section id="books" hidden aria-labelledby="shelfName">
+   <div class="bar"><h2 id="shelfName" tabindex="-1">選んだPDF</h2><button class="link" id="clearList">閉じる</button></div>
+   <input type="search" id="search" placeholder="本の名前やフォルダーで検索" aria-label="本を検索">
+   <div id="bookList"></div>
+   <button id="more" hidden>さらに表示</button>
+  </section>
+  <div class="privacy">
+   <button class="bar link" id="recognitionOptions"><span>スキャンPDFの文字認識</span><span><span id="enhanceMode">標準</span> <svg><use href="#i-next"/></svg></span></button>
+   <label class="check"><input type="checkbox" id="remember" checked>最後に開いたPDFを端末に残す</label>
+   <p class="hint">本文の解析と読み上げは端末内で行います。<br>停止位置と本文の修正は本ごとに記録します。</p>
+   <div class="bar"><small id="offline" role="status">オフラインの準備中</small><button class="link" id="clearHistory">読書データを消去</button></div>
+  </div>
+ </section>
+ <section id="player" aria-label="読み上げ" hidden>
+  <div id="info">
+   <h1 id="bookName" tabindex="-1"></h1>
+   <div class="bar pages">
+    <button id="prevPage" class="link" aria-label="前のページ"><svg><use href="#i-back"/></svg>前</button>
+    <output id="pageNumber" for="page"></output>
+    <button id="nextPage" class="link" aria-label="次のページ">次<svg><use href="#i-next"/></svg></button>
+   </div>
+   <input id="page" type="range" min="1" value="1" aria-label="ページを選ぶ">
+  </div>
+  <section class="paper">
+   <div class="bar"><small id="method"></small><button id="edit" class="link"><svg><use href="#i-edit"/></svg>原文・修正</button></div>
+   <p id="message" role="status"></p>
+   <p id="caution" class="hint" hidden></p>
+   <button class="link" id="ocrOptions" hidden>文字認識を強化</button>
+   <div id="sentences" aria-label="読み上げる文を選ぶ"></div>
+   <button id="retry" hidden>再試行</button>
+   <button class="link" id="restart" hidden>最初から聴く</button>
+  </section>
+  <div id="dock">
+   <div class="wrap deck">
+    <div class="bar">
+     <button id="currentVoice" class="link"><svg><use href="#i-wave"/></svg><span></span></button>
+     <span id="indicator"></span>
+     <button id="speed" class="round" aria-label="読み上げ速度を調整"></button>
+    </div>
+    <div class="transport">
+     <button class="link" id="prev"><svg><use href="#i-prev"/></svg>前の文</button>
+     <button class="primary" id="play"><svg><use href="#i-play"/></svg><span>再生</span></button>
+     <button class="link" id="next"><svg><use href="#i-skip"/></svg>次の文</button>
+    </div>
+    <button id="prepare" class="link" hidden>このページの音声を先に作る</button>
+   </div>
+  </div>
+ </section>
+</main>
+<dialog id="voiceDialog" aria-labelledby="voiceTitle">
+ <div class="bar heading"><h2 id="voiceTitle">声の設定</h2><button class="link x" data-close aria-label="閉じる"><svg><use href="#i-x"/></svg></button></div>
+ <div class="inside">
+  <div class="pair segment" id="engines" role="group" aria-label="音声の種類">
+   <button data-engine="local">端末の声</button><button data-engine="extra">追加音声</button>
+  </div>
+  <p class="hint" id="engineHelp"></p>
+  <div id="package" hidden>
+   <button class="primary" id="install">追加音声をダウンロード</button>
+   <progress aria-label="音声データの取得状況" id="download" hidden></progress>
+   <p id="packStatus" role="status"></p>
+  </div>
+  <div class="pair">
+   <label>性別<select id="gender"><option value="auto">すべて</option><option value="female">女性</option><option value="male">男性</option></select></label>
+   <label>年齢の印象<select id="age"><option value="young">若め</option><option value="adult">大人</option><option value="senior">シニア</option></select></label>
+  </div>
+  <label>日本語の声<select id="voice"></select></label>
+  <p class="hint" id="voiceHelp"></p>
+  <label for="rate" class="bar">速さ<output id="rateNumber" for="rate"></output></label>
+  <input id="rate" type="range" min="0.7" max="1.5" step="0.05" value="1">
+  <p class="hint">年齢の印象は声の高さと話す速さで調整します。声によって変化の幅が異なります。</p>
+  <button class="outlined" id="sample"><svg><use href="#i-wave"/></svg><span>この声を試す</span></button>
+  <p role="status" id="testStatus"></p>
+  <details id="dictionary">
+   <summary>読み方の辞書<span id="wordCount"></span></summary>
+   <p class="hint">人名や地名など、正しく発音したい言葉を登録します。すべての本に反映されます。</p>
+   <form id="entry">
+    <div class="pair">
+     <label>表記<input type="text" id="term" maxlength="40" placeholder="日本橋" required></label>
+     <label>読み<input type="text" id="kana" maxlength="100" placeholder="にほんばし" required></label>
+    </div>
+    <button type="submit" class="outlined">辞書に登録</button>
+   </form>
+   <p id="wordStatus" role="status"></p><div id="words"></div>
+  </details>
+  <details>
+   <summary>音声データとライセンス</summary>
+   <p class="hint">追加音声は Kokoro を使って端末で合成します。データは jsDelivr と Hugging Face から取得します。PDFと本文は送信しません。</p>
+   <a href="./reader-notices.txt" target="_blank" rel="noopener">使用ライブラリ・ライセンス</a>
+   <button id="removePack" class="link danger">追加音声を削除</button>
+  </details>
+ </div>
+ <div class="actions"><button class="primary" data-close>完了</button></div>
+</dialog>
+<dialog id="editDialog" aria-labelledby="editTitle">
+ <div class="bar heading"><h2 id="editTitle">原文・修正</h2><button class="link x" data-close aria-label="閉じる"><svg><use href="#i-x"/></svg></button></div>
+ <div class="inside">
+  <div id="image" aria-label="元のページ"></div>
+  <div class="bar">
+   <label for="transcript">読み上げる本文</label>
+   <button class="link" id="resetText">自動判定に戻す</button>
+  </div>
+  <textarea rows="7" id="transcript" spellcheck="false"></textarea>
+  <p class="hint">不要な部分を削除したり、読み方を「日本橋《にほんばし》」のように指定できます。元のPDFは変わりません。</p>
+  <label class="check"><input type="checkbox" id="exclude">このページは読み飛ばす</label>
+  <details>
+   <summary>文字認識をやり直す</summary>
+   <p class="hint">下書きの本文を認識結果で置き換えます。</p>
+   <div class="pair"><button id="vertical">縦書き</button><button id="horizontal">横書き</button></div>
+  </details>
+  <p id="editStatus" role="status"></p>
+ </div>
+ <div class="actions pair"><button data-close>キャンセル</button><button id="apply" class="primary">反映する</button></div>
+</dialog>
+<dialog id="recognition" aria-labelledby="recognitionTitle">
+ <div class="bar heading"><h2 id="recognitionTitle">スキャンPDFの文字認識</h2><button class="link x" data-close aria-label="閉じる"><svg><use href="#i-x"/></svg></button></div>
+ <div class="inside">
+  <p>標準の文字認識は追加データなしで使えます。縦書きや曲がった行の読み間違いが気になるときは、文字認識を強化できます。</p>
+  <p class="hint">国立国会図書館のNDLOCR-Liteの文字認識モデルで、画像の日本語を1行ずつ再確認します。標準より時間がかかります。PDFの文字と手動の修正を優先します。</p>
+  <label id="enhanceLabel" class="check" hidden><input id="enhance" type="checkbox">追加データで文字認識を強化する</label>
+  <button class="primary" id="getModel">認識データを取得</button>
+  <progress id="modelProgress" aria-label="認識データの取得状況" hidden></progress>
+  <p id="recognitionStatus" role="status"></p>
+  <p class="hint">初回にGitHubとjsDelivrからデータを取得します。PDFや画像は送信しません。取得後はオフラインで使えます。</p>
+  <details><summary>データの管理</summary>
+   <a href="./reader-notices.txt" target="_blank" rel="noopener">使用ライブラリ・ライセンス</a>
+   <button class="link danger" id="deleteModel">追加の文字認識データを削除</button>
+  </details>
+ </div>
+ <div class="actions"><button class="primary" data-close>完了</button></div>
+</dialog>
+<dialog id="ask" aria-labelledby="question">
+ <form method="dialog" class="inside">
+  <h2 id="question"></h2>
+  <p id="explain" class="hint"></p>
+  <input id="pass" type="password" autocomplete="off" hidden aria-label="PDFのパスワード">
+  <div class="actions pair"><button value="no" formnovalidate>キャンセル</button><button id="accept" value="yes" class="primary">消去</button></div>
+ </form>
+</dialog>
+<noscript>PDFの読み上げにはJavaScriptを有効にしてください。</noscript>
+<script src="./scan.js"></script>
+<script type="module" src="./reader.js"></script>
+</body>
+</html>
