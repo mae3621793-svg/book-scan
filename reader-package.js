@@ -38,8 +38,13 @@ const recognition=[
 const ocrRoot=new URL('./ocr-data/',import.meta.url).href
 export const voiceCache=root+'ja-1'
 export const packageSize=files.reduce((n,f)=>n+f[2],0)
+// The light voice needs only the same verified dictionary, voice and
+// Open JTalk runtime as the larger pack. Share their existing cache keys.
+const lightFiles=files.filter(([path])=>/^open(?:_jtalk|jtalk-)/.test(path))
+export const lightSize=lightFiles.reduce((n,f)=>n+f[2],0)
 export const recognitionSize=recognition.reduce((n,f)=>n+f[2],0)
 function pack(kind){
+ if(kind==='light')return {root,files:lightFiles,name:voiceCache}
  return kind==='ocr'?{root:ocrRoot,files:recognition,name:ocrRoot+'ja-1'}:{root,files,name:voiceCache}
 }
 export async function hasPack(kind){
@@ -52,6 +57,24 @@ export async function hasPack(kind){
 export async function deletePack(kind){return caches.delete(pack(kind).name)}
 export async function installPack(progress,signal,kind){
  const {root,files,name}=pack(kind)
+ // A first-time visitor can tap Download while the app shell is being
+ // cached. Wait for the active worker so its offline asset URLs resolve.
+ const service=navigator.serviceWorker
+ if(service&&!service.controller&&!signal.aborted&&navigator.onLine){
+   await new Promise(resolve=>{
+     const finish=()=>{
+       clearTimeout(timer)
+       service.removeEventListener('controllerchange',finish)
+       signal.removeEventListener('abort',finish)
+       resolve()
+     }
+     const timer=setTimeout(finish,20000)
+     service.addEventListener('controllerchange',finish)
+     signal.addEventListener('abort',finish)
+     if(service.controller)finish()
+   })
+ }
+ if(signal.aborted)throw new DOMException('停止','AbortError')
  if(!navigator.serviceWorker?.controller||!window.caches||!globalThis.crypto?.subtle){
    throw Error('オフラインの準備が終わってから、画面を開き直してください。')
  }

@@ -1,15 +1,17 @@
-import {read,save} from './reader-store.js'
+import {read,save,clearClips} from './reader-store.js'
 import {normalize,pronunciation} from './reader-text.js'
 import {defaults,profiles,available,chooseVoice,noVoice} from './reader-voice.js'
-import {packageSize,installPack,deletePack,hasPack} from './reader-package.js'
+import {packageSize,lightSize,installPack,deletePack,hasPack} from './reader-package.js'
 
 const $=id=>document.getElementById(id)
 const sampleText='朝の光が窓から差し込み、静かな一日が始まります。'
 const genderLabel={male:'男性',female:'女性',unknown:'性別未分類'}
-const size=Math.ceil(packageSize/1e6)+' MB'
+const packNames={light:'軽量音声',extra:'追加音声'}
+const size=n=>Math.ceil(n/1e6)+' MB'
 const speed=rate=>Number(rate.toFixed(2))+'倍'
 const value={...defaults(),...read('settings',{})}
-if(!['extra','local'].includes(value.engine))value.engine='local'
+if(!['extra','light','local'].includes(value.engine))value.engine='local'
+if(value.engine==='light')value.gender='female'
 if(!['auto','female','male'].includes(value.gender))value.gender='auto'
 if(!Object.hasOwn(profiles,value.age))value.age='adult'
 if(!(+value.rate>=.7&&+value.rate<=1.5))value.rate=1
@@ -18,14 +20,22 @@ if(!Array.isArray(entries))entries=[]
 entries=entries.filter(v=>Array.isArray(v)&&v.length===2&&v.every(x=>typeof x==='string'))
 
 export function settings(narrator,pause,changed,confirm){
- let installed=false,loading=null,testing=false,prior=null
+ const installed={local:true,extra:false,light:false}
+ let loading=null,testing=false,prior=null
  const dialog=$('voiceDialog')
- const ready=()=>value.engine==='local'||installed
+ const check=$('soundCheck')
+ const ready=()=>installed[value.engine]
  const words=(text,start=0)=>pronunciation(text,entries,start)
  const key=()=>[value.engine,chooseVoice(value)?.id,value.age,value.rate].join('/')
  function render(){
-   const extra=value.engine==='extra',list=available(value),selected=chooseVoice(value)
-   for(const button of $('engines').children)button.setAttribute('aria-pressed',button.dataset.engine===value.engine)
+   const light=value.engine==='light',list=available(value),selected=chooseVoice(value)
+   const bytes=light?lightSize:packageSize
+   const name=packNames[value.engine]
+   for(const button of $('engines').children){
+     button.setAttribute('aria-pressed',button.dataset.engine===value.engine)
+     button.disabled=!!loading
+   }
+   $('gender').disabled=light
    $('gender').value=value.gender;$('age').value=value.age
    $('rate').value=value.rate;$('rateNumber').textContent=speed(value.rate)
    $('voice').replaceChildren()
@@ -33,23 +43,29 @@ export function settings(narrator,pause,changed,confirm){
    if(selected)$('voice').value=selected.id
    else $('voice').add(new Option('該当する声がありません',''))
    $('voice').disabled=!selected
-   $('engineHelp').textContent=extra?
-    (installed?'追加音声は保存済みです。文ごとに端末で音声を作るため、再生までに時間がかかることがあります。':
-      '女性4種類と男性1種類の日本語音声を端末で合成します。初回のみ約'+size+'のデータを取得します。Wi-Fiをおすすめします。'):
+   $('engineHelp').textContent=light?
+    '待ち時間を短くしたいときにおすすめです。女性の声で数文先まで準備します。'+(ready()?'オフラインで使えます。':'初回だけ約'+size(bytes)+'のデータが必要です。'):
+    value.engine==='extra'?
+    (ready()?'再生しながら次の文を合成します。間が空くときは「軽量音声」に切り替えられます。':
+      '女性4種類と男性1種類の日本語音声を端末で合成します。初回のみ約'+size(bytes)+'のデータを取得します。Wi-Fiをおすすめします。'):
     '端末に入っている日本語音声を使います。高品質の声がある場合は優先して選びます。'
    $('voiceHelp').textContent=selected?'':(value.gender!=='auto'?
     'この性別の声が見つかりません。「すべて」に切り替えるか、追加音声をお試しください。':
     '端末の日本語音声が見つかりません。iPhoneの設定で日本語の声を追加するか、「追加音声」をお使いください。')
-   $('package').hidden=!extra||installed
-   $('install').textContent=loading?'取得を中止する':'追加音声を取得（約'+size+'）'
+   $('package').hidden=ready()
+   $('install').textContent=loading?'取得を中止する':(name||'音声データ')+'を取得（約'+size(bytes)+'）'
+   $('switchLight').hidden=light
+   $('switchLight').disabled=!!loading
+   $('switchLight').textContent=installed.light?'軽量音声に切り替える':'軽量音声を取得（約'+size(lightSize)+'）'
    $('removePack').disabled=!!loading
    $('sample').disabled=!selected||!ready()
    $('speed').textContent=speed(value.rate)
    $('speed').setAttribute('aria-label','読み上げ速度 '+speed(value.rate)+'、変更する')
-   $('currentVoice').querySelector('span').textContent=!ready()?'追加音声を取得':selected?
+   $('currentVoice').querySelector('span').textContent=!ready()?name+'を取得':selected?
       selected.name.replace(/ - Japanese.*$/i,'')+'・'+profiles[value.age].label:'声を選ぶ'
  }
- function stopTest(){
+ function stopTest(keepCheck=false){
+   if(keepCheck!==true&&!check.paused)check.pause()
    if(!testing)return
    narrator.stop();testing=false
    $('sample').querySelector('span').textContent='この声を試す'
@@ -57,6 +73,10 @@ export function settings(narrator,pause,changed,confirm){
  }
  function change(delta){
    stopTest();$('testStatus').textContent=''
+   if(delta.engine&&value.engine!==delta.engine){
+     narrator.extra.close()
+     $('packStatus').textContent=''
+   }
    Object.assign(value,delta)
    if(!save('settings',value))$('testStatus').textContent='設定はこの画面を閉じるまで有効です。'
    render();changed()
@@ -69,15 +89,40 @@ export function settings(narrator,pause,changed,confirm){
    dialog.querySelector('.inside').scrollTop=0
    if(rate)$('rate').focus()
  }
+ function help(){
+   if(!dialog.open)show()
+   $('audioHelp').open=true
+   $('audioHelp').scrollIntoView({block:'nearest'})
+ }
+ $('audioHelp').ontoggle=()=>{
+   if(!$('audioHelp').open){check.pause();return}
+   narrator.playbackSession()
+   check.preload='metadata'
+   $('audioHelp').scrollIntoView({block:'nearest'})
+ }
+ check.onplay=()=>{stopTest(true);narrator.playbackSession()}
+ check.onerror=()=>{
+   $('testStatus').textContent='確認用の音声を開けませんでした。通信できる状態でアプリを開き直してください。'
+ }
  $('settings').onclick=$('currentVoice').onclick=()=>show()
  $('speed').onclick=()=>show(true)
  dialog.addEventListener('close',()=>{
    stopTest()
-   if(!ready()&&!loading&&prior?.engine==='local')change(prior)
+   if(!ready()&&!loading&&installed[prior?.engine])change(prior)
    else changed()
  })
- for(const btn of $('engines').children)btn.onclick=()=>{
-    if(value.engine!==btn.dataset.engine)change({engine:btn.dataset.engine,voice:''})
+ function selectEngine(engine){
+   if(value.engine===engine||loading)return
+   const gender=engine==='light'?'female':value.engine==='light'?'auto':value.gender
+   change({engine,gender,voice:''})
+ }
+ for(const btn of $('engines').children)btn.onclick=()=>selectEngine(btn.dataset.engine)
+ $('switchLight').onclick=()=>{
+   selectEngine('light')
+   $('audioHelp').open=false
+   dialog.querySelector('.inside').scrollTop=0
+   if(!ready())$('install').click()
+   else $('testStatus').textContent='軽量音声に切り替えました。「完了」を押して再生してください。'
  }
  $('gender').onchange=e=>change({gender:e.target.value,voice:''})
  $('voice').onchange=e=>change({voice:e.target.value})
@@ -85,33 +130,37 @@ export function settings(narrator,pause,changed,confirm){
  $('rate').oninput=e=>change({rate:+e.target.value})
  $('sample').onclick=()=>{
    if(testing){stopTest();return}
+   check.pause()
    testing=true
    $('sample').querySelector('span').textContent='試聴を止める'
    narrator.speak(sampleText,{...value},0,{
+     gesture:true,
      loading:()=>{$('testStatus').textContent='試聴用の音声を作っています…'},
      start:()=>{$('testStatus').textContent=sampleText},
-     end:stopTest,error:msg=>{stopTest();$('testStatus').textContent=msg}
+     end:stopTest,error:msg=>{stopTest();$('testStatus').textContent=msg;help()}
    })
  }
  $('install').onclick=async()=>{
    if(loading){loading.abort();return}
+   const kind=value.engine
+   const bytes=kind==='light'?lightSize:packageSize
    loading=new AbortController()
    const meter=$('download')
-   meter.hidden=false;meter.max=packageSize;meter.value=0
+   meter.hidden=false;meter.max=bytes;meter.value=0
    $('packStatus').textContent='音声データを確認しています…'
    render()
    try{
      let shown=-1
      await installPack(n=>{
        meter.value=n
-       const percent=Math.floor(n*100/packageSize)
+       const percent=Math.floor(n*100/bytes)
        if(percent!==shown){
          shown=percent
          $('packStatus').textContent=percent>=100?'保存を確認中…':percent+'% 取得しました。'
        }
-     },loading.signal)
-     installed=true;$('packStatus').textContent=''
-     if(value.engine==='extra'&&dialog.open)$('testStatus').textContent='追加音声を使えるようになりました。'
+     },loading.signal,kind)
+     installed[kind]=true;installed.light=true;$('packStatus').textContent=''
+     if(value.engine===kind&&dialog.open)$('testStatus').textContent=packNames[kind]+'を使えるようになりました。「完了」を押して再生してください。'
    }catch(e){
      $('packStatus').textContent=e.name==='AbortError'?'取得を中止しました。もう一度押すと、未取得のファイルから再開します。':
        e.name==='QuotaExceededError'?'保存容量が不足しています。端末の空き容量を確認してください。':
@@ -119,13 +168,14 @@ export function settings(narrator,pause,changed,confirm){
    }finally{loading=null;meter.hidden=true;render();changed()}
  }
  $('removePack').onclick=async()=>{
-   if(!await confirm('追加音声を削除しますか？','ダウンロード途中の分も含めて端末から消去します。読み方の辞書は残ります。'))return
+   if(!await confirm('音声データを削除しますか？','軽量音声・追加音声のデータを、ダウンロード途中の分も含めて消去します。読み方の辞書は残ります。'))return
    stopTest();narrator.close()
    try{
-     await deletePack();installed=false
-     if(value.engine==='extra')change({engine:'local',voice:''})
+     await deletePack();installed.light=installed.extra=false
+     await clearClips().catch(()=>{})
+     if(value.engine!=='local')selectEngine('local')
      $('packStatus').textContent=''
-     $('testStatus').textContent='追加音声を削除しました。'
+     $('testStatus').textContent='音声データを削除しました。'
    }catch{$('testStatus').textContent='削除できませんでした。'}
    render();changed()
  }
@@ -159,7 +209,10 @@ export function settings(narrator,pause,changed,confirm){
  }
  if(globalThis.speechSynthesis)speechSynthesis.addEventListener?.('voiceschanged',render)
  listTerms();render()
- hasPack().then(found=>{installed=found;render();changed()}).catch(()=>{})
- return {value,ready,words,key,show,stopTest,canPlay:()=>ready()&&!!chooseVoice(value),
-   why:()=>!ready()?'「声の設定」で追加音声を取得するか、端末の声に切り替えてください。':noVoice}
+ Promise.all([hasPack('light'),hasPack('extra')]).then(([light,extra])=>{
+   installed.light=light;installed.extra=extra;render();changed()
+ }).catch(()=>{})
+ return {value,ready,words,key,show,help,stopTest,canPlay:()=>ready()&&!!chooseVoice(value),
+   hasLight:()=>installed.light,useLight:()=>{if(installed.light)selectEngine('light')},
+   why:()=>!ready()?'「声の設定」で音声データを取得するか、端末の声に切り替えてください。':noVoice}
 }

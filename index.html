@@ -2,6 +2,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#124840">
 <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png" type="image/png">
 <title>本のスキャナ</title>
 <style>
 *{box-sizing:border-box}body{margin:0 auto;padding:24px 18px 60px;max-width:580px;background:#f5f4ee;color:#143e38;font:16px system-ui}
@@ -123,7 +124,7 @@ body:has(#readerPanel[open]){overflow:hidden}
 </style>
 <header><img src="icon-180.png" width="36" alt="">本のスキャナ<small id="status">オフライン準備中</small></header>
 <input type="file" accept="application/pdf" hidden id="pdfInput">
-<section><h1>本を撮って、PDFに。</h1><p>ページ全体が入るように撮影してください。<br>画像はこの端末内だけで処理します。</p>
+<section><h1>本を撮って、PDFに。</h1><p>本全体を画面に入れてください。<br>撮影を優先し、PDF作成時に端末内で補正します。</p>
 <button id="auto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5Q7 3 12 6Q17 3 22 5V20Q17 18 12 21Q7 18 2 20ZM12 6V21"/></svg>見開きを自動撮影</button>
 <div class="sources"><label>手動で撮影<input hidden type="file" accept="image/*" capture="environment"></label>
 <label>写真から追加<input hidden type="file" accept="image/*" multiple></label></div></section>
@@ -139,7 +140,7 @@ body:has(#readerPanel[open]){overflow:hidden}
 <div class="orientation"><button id="landscape">横向き</button><button id="flip" hidden>上下反転</button></div>
 <p id="state" role="status"></p>
 <div id="progress"><div></div></div>
-<p id="tip">本全体を点線の内側に入れ、折り目を中央へ。<br>緑枠で静止し、✓ が出たら次のページへ。</p>
+<p id="tip">本の上下に余白を残し、折り目を中央へ。<br>緑枠で静止し、✓ が出たら次のページへ。</p>
 <div id="controls"><button id="pause">一時停止</button><button id="snap">今すぐ撮影</button></div>
 </div>
 </dialog>
@@ -158,8 +159,8 @@ body:has(#readerPanel[open]){overflow:hidden}
 <option value="color">すべてカラー</option>
 <option value="original">補正なし（元の写真）</option>
 </select>
-<label class="option"><input type="checkbox" id="ocr" checked>文字ページを検索可能にする</label>
-<p>文字は影を薄くして日本語を認識し、図・写真はカラーで残します。文字認識には時間がかかります。<br>「補正なし」はメモリを節約して保存できます。</p>
+<label class="option"><input type="checkbox" id="ocr" checked>本文を検索・読み上げ用に認識する</label>
+<p>自動判別では図・写真をカラーで残します。本文の多いページはPDF作成時に文字を認識するため、保存に時間がかかります。<br>「補正なし」はメモリを節約して保存できます。</p>
 <p id="formatHint"></p>
 </div>
 <div id="selection" hidden><h2 id="count"></h2><label><input type="checkbox" id="allPages">すべて選択</label></div>

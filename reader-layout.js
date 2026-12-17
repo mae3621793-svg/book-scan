@@ -32,9 +32,14 @@ export function measurePage(canvas){
    const needed=(x1-x)*(y1-y)*.875
    let white=0,m=0
    while(white<255&&(m+=hist[white])<needed)white++
+   // A shadow on the far leaf can put the *paper* below 178. Marking
+   // that entire region as ink joins many columns to a thumb or the desk.
+   // Keep the background mask for truly dark tiles and use local contrast
+   // on shaded paper. The original photo is never modified.
+   const threshold=white>=110?Math.max(Math.min(178,white-22),white-38):178
    for(let j=y;j<y1;j++)for(let i=x;i<x1;i++){
      const p=j*w+i
-     if(gray[p]<Math.max(178,white-38))ink[p]=1
+     if(gray[p]<threshold)ink[p]=1
    }
  }
  // Connected components let us mask photos, solid illustrations, and
@@ -60,7 +65,13 @@ export function measurePage(canvas){
    const drawing=dx>w*.125&&dy>h*.045||dx>w*.077&&dy>h*.095
    if(drawing&&z>Math.min(w,h)*.24){
      // A nearly empty border around an entire page is not an illustration.
-     if((l<w*.02||r>w*.98)&&dy>h*.24&&dx<w*.32){
+     // A dark tabletop can be connected to the bottom shadow by a
+     // very thin bridge. Mask the actual silhouette of this margin,
+     // not the bounding rectangle spanning neighbouring text.
+     const edge=l<w*.02||r>w*.98
+     const followsMargin=boxes.some(q=>q.margin&&q.b>=t-12&&q.t<t&&(l<w*.02?q.l===0:q.r===w-1))
+     const wideMargin=edge&&dx<w*.56&&dy>h*.24&&(b>h*.98||t<h*.02)&&(z>n*.045||followsMargin)
+     if(edge&&dy>h*.24&&(dx<w*.32||wideMargin)){
        // A thumb and a narrow strip of book cover may be connected.
        // Mask their contour in short bands to protect the last column.
        const width=new Int32Array(Math.ceil(h/8))
@@ -160,7 +171,7 @@ export function createOcrImage(canvas,layout,vertical){
    while(light<255&&(n+=hist[light])<target)light++
    for(let j=y;j<y1;j++)for(let i=x;i<x1;i++){
      const p=(j*W+i)*4,v=(d[p]+d[p+1]*2+d[p+2])/4
-     const val=255-Math.max(0,Math.max(light,155)-v-7)*1.8
+     const val=255-Math.max(0,Math.max(light,122)-v-7)*(light<185?2.6:1.8)
      d[p]=d[p+1]=d[p+2]=val
    }
  }
@@ -175,6 +186,39 @@ export function createOcrImage(canvas,layout,vertical){
  }
  ctx.restore()
  return canvas
+}
+
+// For a long, uniformly typeset vertical page, start at the right.
+// Cut only through an actual gutter in the cleaned high-resolution image.
+// Mixed layouts and uncertain boundaries stay on the whole-page path.
+export function firstColumns(canvas,layout){
+ const {width:w,height:h}=canvas
+ if(w>h||w<450||layout.glyphs<120||layout.boxes.some(b=>!b.margin))return 0
+ const d=canvas.getContext('2d').getImageData(0,0,w,h).data
+ const ink=new Uint16Array(w)
+ for(let j=0;j<h;j++)for(let i=0;i<w;i++)if(d[(j*w+i)*4+1]<194)ink[i]++
+ const bands=[]
+ for(let x=w-1;x>=0;){
+   if(ink[x]<h*.023){x--;continue}
+   const r=x
+   while(x>=0&&ink[x]>=h*.023)x--
+   const width=r-x
+   if(width>w*.105)return 0
+   if(width>Math.max(7,w*.009))bands.push({l:x+1,r,width})
+ }
+ if(bands.length<7)return 0
+ const typical=median(bands.map(b=>b.width))
+ for(let n=2;n<=Math.min(4,bands.length-4);n++){
+   const a=bands[n].r+1,b=bands[n-1].l
+   if(b-a<4||a<w*.3||b>w*.93||b-a>typical*1.6)continue
+   // Two slightly skewed columns may overlap in projection. They can
+   // travel together as long as the cut itself is clear.
+   if(bands.slice(0,n).some(t=>t.width<typical*.46||t.width>typical*3.1))continue
+   let at=a
+   for(let x=a+1;x<b-1;x++)if(ink[x]<ink[at])at=x
+   if(ink[at]<=h*.002&&ink[at-1]<h*.01&&ink[at+1]<h*.01)return at
+ }
+ return 0
 }
 
 function looksTabular(rows,vertical){

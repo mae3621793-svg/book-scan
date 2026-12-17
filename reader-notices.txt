@@ -1,7 +1,8 @@
 本を聴く  |  ライセンスと配布元
 
 PDF.js、Tesseract.js、Tesseract.js-core、日本語文字認識データについては同じフォルダーの NOTICE.txt を参照してください。
-以下の音声ライブラリ、辞書、モデルは追加音声を選んで取得した場合に使用します。
+軽量音声は Open JTalk と Mei の HTS 音声を使い、追加音声は Kokoro を使います。音量確認用の短い音声は Kokoro の jf_alpha で合成しました。
+軽量音声の Mei（mei_normal.htsvoice）は名古屋工業大学 MMDAgent Project の音声です。Copyright (c) 2009-2013 Nagoya Institute of Technology. CC BY 3.0。再生時にサンプリング周波数を変換しています。下記に出典とライセンスを記載します。
 
 Kokoro-JS-JP 0.2.0 by nerosui (Apache License 2.0)
 https://github.com/nerosui/kokoro-js-jp

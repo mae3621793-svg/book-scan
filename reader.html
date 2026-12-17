@@ -61,7 +61,7 @@
   </section>
   <div class="privacy">
    <button class="bar link" id="recognitionOptions"><span>スキャンPDFの文字認識</span><span><span id="enhanceMode">標準</span> <svg><use href="#i-next"/></svg></span></button>
-   <label class="check"><input type="checkbox" id="remember" checked>最後に開いたPDFを端末に残す</label>
+   <label class="check"><input type="checkbox" id="remember" checked>前回のPDFと再開用の音声を端末に残す</label>
    <p class="hint">本文の解析と読み上げは端末内で行います。<br>停止位置と本文の修正は本ごとに記録します。</p>
    <div class="bar"><small id="offline" role="status">オフラインの準備中</small><button class="link" id="clearHistory">読書データを消去</button></div>
   </div>
@@ -79,6 +79,7 @@
   <section class="paper">
    <div class="bar"><small id="method"></small><button id="edit" class="link"><svg><use href="#i-edit"/></svg>原文・修正</button></div>
    <p id="message" role="status"></p>
+   <button class="outlined" id="checkSound" hidden>音声を確認する</button>
    <p id="caution" class="hint" hidden></p>
    <button class="link" id="ocrOptions" hidden>文字認識を強化</button>
    <div id="sentences" aria-label="読み上げる文を選ぶ"></div>
@@ -89,7 +90,7 @@
    <div class="wrap deck">
     <div class="bar">
      <button id="currentVoice" class="link"><svg><use href="#i-wave"/></svg><span></span></button>
-     <span id="indicator"></span>
+     <span class="reading-progress"><span id="indicator"></span><small id="ahead" hidden></small></span>
      <button id="speed" class="round" aria-label="読み上げ速度を調整"></button>
     </div>
     <div class="transport">
@@ -98,6 +99,8 @@
      <button class="link" id="next"><svg><use href="#i-skip"/></svg>次の文</button>
     </div>
     <button id="prepare" class="link" hidden>このページの音声を先に作る</button>
+    <button id="fastVoice" hidden>軽量音声（女性）に切り替えて再生</button>
+    <button id="noSound" class="link" hidden>音が出ないとき</button>
    </div>
   </div>
  </section>
@@ -106,7 +109,7 @@
  <div class="bar heading"><h2 id="voiceTitle">声の設定</h2><button class="link x" data-close aria-label="閉じる"><svg><use href="#i-x"/></svg></button></div>
  <div class="inside">
   <div class="pair segment" id="engines" role="group" aria-label="音声の種類">
-   <button data-engine="local">端末の声</button><button data-engine="extra">追加音声</button>
+   <button data-engine="local">端末の声</button><button data-engine="light">軽量音声</button><button data-engine="extra">追加音声</button>
   </div>
   <p class="hint" id="engineHelp"></p>
   <div id="package" hidden>
@@ -125,6 +128,15 @@
   <p class="hint">年齢の印象は声の高さと話す速さで調整します。声によって変化の幅が異なります。</p>
   <button class="outlined" id="sample"><svg><use href="#i-wave"/></svg><span>この声を試す</span></button>
   <p role="status" id="testStatus"></p>
+  <details id="audioHelp">
+   <summary>音が出ないとき</summary>
+   <p>下の再生ボタンで「こんにちは。音声のテストです」と流れます。追加データは不要です。</p>
+   <audio id="soundCheck" src="./reader-check.wav" preload="none" controls playsinline aria-label="音量確認用の日本語音声"></audio>
+   <p class="hint">聞こえない場合は再生中に音量を上げ、消音設定やイヤホンなどの出力先をご確認ください。</p>
+   <p class="hint">確認音声が聞こえるのに本文が無音なら、軽量音声をお試しください。本文を端末内で音声に変換します。</p>
+   <button id="undoSilent" class="outlined" hidden>再生を始めた文に戻る</button>
+   <button id="switchLight" class="primary">軽量音声に切り替える</button>
+  </details>
   <details id="dictionary">
    <summary>読み方の辞書<span id="wordCount"></span></summary>
    <p class="hint">人名や地名など、正しく発音したい言葉を登録します。すべての本に反映されます。</p>
@@ -139,9 +151,9 @@
   </details>
   <details>
    <summary>音声データとライセンス</summary>
-   <p class="hint">追加音声は Kokoro を使って端末で合成します。データは jsDelivr と Hugging Face から取得します。PDFと本文は送信しません。</p>
+   <p class="hint">軽量音声は Open JTalk、追加音声は Kokoro で端末内で合成します。音声データは jsDelivr、Hugging Face から取得します。PDFと本文は送信しません。</p>
    <a href="./reader-notices.txt" target="_blank" rel="noopener">使用ライブラリ・ライセンス</a>
-   <button id="removePack" class="link danger">追加音声を削除</button>
+   <button id="removePack" class="link danger">軽量音声・追加音声を削除</button>
   </details>
  </div>
  <div class="actions"><button class="primary" data-close>完了</button></div>

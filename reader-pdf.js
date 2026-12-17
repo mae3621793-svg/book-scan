@@ -1,6 +1,6 @@
-import {measurePage,createOcrImage,nativeRows,recognized} from './reader-layout.js'
+import {measurePage,createOcrImage,firstColumns,nativeRows,recognized} from './reader-layout.js'
 import {LineReader} from './reader-lines.js'
-import {normalize,splitPhrases} from './reader-text.js'
+import {normalize,splitPhrases,joinLines} from './reader-text.js'
 
 const asset=p=>new URL(p,import.meta.url).href
 export async function identify(file){
@@ -72,7 +72,7 @@ export class PdfBook{
    try{await this.worker?.terminate()}catch{}
    try{await this.task?.destroy()}catch{}
  }
- async ocr(canvas,vertical,layout,progress){
+ async ocr(canvas,vertical,layout,progress,lead){
    await loadOcr()
    if(this.closed)throw Error('closed')
    const lang=vertical?'jpn_vert':'jpn'
@@ -93,14 +93,50 @@ export class PdfBook{
        this.lang=lang
        if(this.closed){await this.worker.terminate();throw Error('closed')}
        await this.worker.setParameters({tessedit_pageseg_mode:vertical?'5':'6',user_defined_dpi:'250'})
-       const {data}=await this.worker.recognize(canvas,{},{text:true,blocks:true})
-       let enhanced=0,unavailable=false
-       if(this.enhance&&!this.closed){
-         this.lines??=new LineReader()
-         try{enhanced=await this.lines.enhance(data,canvas,vertical,progress)}
-         catch{this.lines.close();unavailable=true}
+       const w=canvas.width,h=canvas.height
+       const read=async(start,end)=>{
+         const clipped=start!==0||end!==w
+         const image=clipped?document.createElement('canvas'):canvas
+         let data
+         try{
+           if(clipped){
+             image.width=end-start+24;image.height=h
+             const ctx=image.getContext('2d')
+             ctx.fillStyle='white';ctx.fillRect(0,0,image.width,h)
+             ctx.drawImage(canvas,start,0,end-start,h,12,0,end-start,h)
+           }
+           ;({data}=await this.worker.recognize(image,{},{text:true,blocks:true}))
+         }finally{if(clipped)image.width=image.height=0}
+         if(this.closed)throw Error('closed')
+         // Recognition, figure masks, and optional per-line refinement
+         // must all use the coordinates of the original full-size page.
+         if(clipped)for(const block of data.blocks||[])for(const p of block.paragraphs||[])for(const line of p.lines||[]){
+           for(const {bbox} of [line,...(line.words||[])]){
+             bbox.x0+=start-12;bbox.x1+=start-12
+           }
+         }
+         let enhanced=0,unavailable=false
+         if(this.enhance&&!this.closed){
+           this.lines??=new LineReader()
+           try{enhanced=await this.lines.enhance(data,canvas,vertical,progress)}
+           catch{this.lines.close();unavailable=true}
+         }
+         return {...recognized(data,vertical,layout,w,h),enhanced,unavailable}
        }
-       return {...recognized(data,vertical,layout,canvas.width,canvas.height),enhanced,unavailable}
+       const cut=lead&&vertical&&firstColumns(canvas,layout)
+       if(!cut)return read(0,w)
+       const head=await read(cut,w)
+       if(!head.text||head.confidence<48)return read(0,w)
+       // Withhold the last phrase. It may continue across the cut.
+       // The final text reuses these very same OCR rows, so playing
+       // the beginning now cannot repeat or replace a spoken phrase.
+       const phrases=splitPhrases(head.text).slice(0,-1)
+       if(phrases.length)lead({phrases,method:'ocr',partial:true,vertical,review:head.review,enhanced:head.enhanced})
+       const rest=await read(0,cut)
+       const rows=[...head.rows,...rest.rows]
+       return {rows,vertical,text:joinLines(rows),review:head.review+rest.review,
+        enhanced:head.enhanced+rest.enhanced,unavailable:head.unavailable||rest.unavailable,
+        confidence:Math.round((head.confidence*head.rows.length+rest.confidence*rest.rows.length)/rows.length)}
      }
      return await Promise.race([job(),new Promise((_,reject)=>{
        timer=setTimeout(()=>reject(Error('文字認識に時間がかかっています。もう一度お試しください。')),120000)
@@ -112,13 +148,13 @@ export class PdfBook{
    }finally{clearTimeout(timer);this.progress=null}
  }
  // One raster and OCR job at a time to keep the memory footprint bounded.
- extract(n,mode='auto',progress){
-   const run=()=>this.inspect(n,mode,progress)
+ extract(n,mode='auto',progress,lead){
+   const run=()=>this.inspect(n,mode,progress,lead)
    const result=this.pending.then(run,run)
    this.pending=result.catch(()=>{})
    return result
  }
- async inspect(n,mode,progress){
+ async inspect(n,mode,progress,lead){
    if(this.closed)throw Error('closed')
    if(n<1||n>this.total)throw Error('指定したページがありません。')
    const page=await this.doc.getPage(n),canvas=document.createElement('canvas')
@@ -166,7 +202,8 @@ export class PdfBook{
          if(mode!=='plain')createOcrImage(canvas,layout,vertical)
          if(this.closed)throw Error('closed')
          try{
-           result={...await this.ocr(canvas,vertical,layout,progress),method:'ocr'}
+           const preview=mode==='auto'&&!fallback?lead:null
+           result={...await this.ocr(canvas,vertical,layout,progress,preview),method:'ocr'}
          }catch(error){
            if(!fallback?.text||this.closed)throw error
            result={...fallback,unavailable:true}

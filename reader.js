@@ -46,6 +46,8 @@ function ask(title,desc,password=false){
 }
 let files=[],last,session,page,position=startAt()
 let navigation=0,playing=false,preparing=false,prepared='',preparation=0
+let aheadEpoch=0,loadingPage=false
+let slowTimer
 let failed=false,settingsKey='',held=false
 const voice=settings(narrator,()=>pause(true),()=>{
  if(settingsKey!==voice.key()){
@@ -54,6 +56,10 @@ const voice=settings(narrator,()=>pause(true),()=>{
  }
  prepared=''
  controls()
+ if(!playing&&!$('voiceDialog').open&&!document.hidden){
+   primeVoice()
+   if(session)prefetch()
+ }
 },ask)
 settingsKey=voice.key()
 const recognition=recognitionOptions(()=>pause(true),active=>{
@@ -98,7 +104,7 @@ $('remember').onchange=async e=>{
  }
 }
 $('clearHistory').onclick=async()=>{
- if(!await ask('読書データを消去しますか？','この端末の前回のPDF、停止位置、修正した本文をすべて消去します。元のPDFと読み方の辞書は残ります。'))return
+ if(!await ask('読書データを消去しますか？','この端末の前回のPDF、再開用の音声、停止位置、修正した本文をすべて消去します。元のPDFと読み方の辞書は残ります。'))return
  ++shelfEpoch
  last=null;showLast();clearList()
  const ok=await store.clearBooks()
@@ -163,7 +169,9 @@ function shelf(show){
 }
 function close(){
  pause(true)
+ loadingPage=false
  navigation++;session?.book.close();session=null;page=null;position=startAt()
+ $('undoSilent').hidden=true
  narrator.close();notice();shelf(true)
  if(!last)restore()
 }
@@ -173,6 +181,7 @@ async function open(file,knownId){
  if(session)close()
  const current=session={book:new PdfBook(),pages:new Map(),file,encrypted:false}
  const {book}=current
+ primeVoice()
  page=null;position=startAt();failed=false;prepared=''
  notice();shelf(false);showPage();controls()
  $('bookName').textContent=file.name
@@ -181,6 +190,8 @@ async function open(file,knownId){
  try{
    if(!file.size)throw Error('empty')
    const id=current.id=knownId||await identify(file)
+   const clips=$('remember').checked&&(knownId===id||last?.id===id)&&voice.value.engine==='extra'?
+     store.readClips(id).catch(()=>null):null
    await recognition.ready
    book.enhance=recognition.active()
    if(session!==current)return
@@ -193,10 +204,15 @@ async function open(file,knownId){
    })
    if(session!==current)return
    current.persist=$('remember').checked&&!current.encrypted
-   current.reopened=current.persist&&id===knownId
+   current.reopened=current.persist&&(id===knownId||id===last?.id)
+   if(clips&&current.reopened){
+     const savedClips=await clips
+     if(session!==current)return
+     if(voice.ready()&&voice.value.engine==='extra')narrator.extra.restore(savedClips)
+   }
    if(current.persist){
      last={file,id}
-     if(id!==knownId)store.remember(file,id).catch(()=>{
+     if(!current.reopened)store.remember(file,id).catch(()=>{
        if(last?.id===id)last=null
        if(session===current)notice('PDFを端末に残せませんでした。次回は同じPDFを選ぶと停止位置を復元できます。')
      })
@@ -212,19 +228,20 @@ async function open(file,knownId){
 }
 // Share in-flight OCR between playback and a page turn. Keep only a
 // small window of page results in RAM. The latest book may use IndexedDB.
-function getPage(current,n){
+function getPage(current,n,lead){
  if(current.pages.has(n))return current.pages.get(n)
  const job=(async()=>{
    const enhanced=current.book.enhance
    if(current.reopened){
      const cached=await Promise.race([store.pageCache(current.id,n).catch(()=>null),new Promise(ok=>setTimeout(ok,1000))])
-     if(cached&&cached.requested===enhanced&&!cached.unavailable)return cached
+     if(cached?.layoutVersion===2&&cached.requested===enhanced&&!cached.unavailable)return cached
    }
    if(session!==current)throw Error('closed')
    const row=await current.book.extract(n,'auto',msg=>{
      if(session===current&&position.n===n&&!page)say(msg)
-   })
+   },lead)
    row.requested=enhanced
+   row.layoutVersion=2
    if(current.persist&&session===current)store.cachePage(current.id,row).catch(()=>{})
    return row
  })()
@@ -251,15 +268,16 @@ function bookmark(){
  }
 }
 function showPage(){
+ $('checkSound').hidden=true
  const total=session?.book.total
  const n=position.n
  $('pageNumber').textContent=total?n+' / '+total+' ページ':'準備中'
  $('page').max=total||1;$('page').value=n
  $('page').setAttribute('aria-valuetext',n+'ページ')
- $('method').textContent=!page?'本文を確認中':page.method==='edit'?(page.skipped?'読み飛ばし指定':'修正済み'):
+ $('method').textContent=!page?'本文を確認中':page.partial?'縦書き ・ 続きを認識中':page.method==='edit'?(page.skipped?'読み飛ばし指定':'修正済み'):
     page.skipped?'本文なし':(page.method==='ocr'?(page.enhanced?'強化認識':'文字認識'):'PDFの文字')+' ・ '+(page.vertical?'縦書き':'横書き')
  $('caution').hidden=true
- $('ocrOptions').hidden=page?.method!=='ocr'&&page?.method!=='skip'
+ $('ocrOptions').hidden=page?.partial||page?.method!=='ocr'&&page?.method!=='skip'
  if(page?.method==='ocr'){
    $('caution').hidden=false
    const reason=page.unavailable?'強化認識が使えないため、標準の結果を表示しています。':
@@ -295,16 +313,17 @@ function controls(){
  $('prevPage').disabled=n<=1
  $('nextPage').disabled=n>=total
  $('page').disabled=total<2
- $('edit').disabled=!page
- $('play').disabled=!playing&&!page
+ $('edit').disabled=!page||page.partial
+ $('play').disabled=!playing&&!page&&!loadingPage
  $('play').setAttribute('aria-pressed',String(playing))
- $('play').querySelector('span').textContent=playing?'一時停止':position.done?'もう一度':
+ $('play').querySelector('span').textContent=loadingPage?(playing?'予約を取消':'準備後に再生'):playing?'一時停止':position.done?'もう一度':
     page?.skipped?'続ける':position.offset||position.seconds||held?'再開':'再生'
  $('play').querySelector('use').setAttribute('href',playing?'#i-pause':'#i-play')
  $('prev').disabled=!page||n<=1&&position.index===0
- $('next').disabled=!page||n>=total&&position.index>=count-1
- $('indicator').textContent=count?(position.index+1)+' / '+count+' 文':''
- $('prepare').hidden=voice.value.engine!=='extra'||!voice.ready()||!count||playing
+ $('next').disabled=!page||(page.partial||n>=total)&&position.index>=count-1
+ $('indicator').textContent=count?(position.index+1)+(page.partial?' 文目':' / '+count+' 文'):''
+ $('noSound').hidden=voice.value.engine!=='local'||!page
+ $('prepare').hidden=voice.value.engine==='local'||!voice.ready()||!count||playing||page?.partial
  if(!preparing){
    $('prepare').textContent=prepared?'このページの音声は準備済み':'このページの音声を先に作る'
    $('prepare').disabled=!!prepared
@@ -320,6 +339,7 @@ async function go(n,{saved,index=0,play=false,delta=1,seek=false}={}){
  const total=current.book.total
  n=bounded(n,1,total)
  playing=play;failed=false;prepared=''
+ loadingPage=true
  for(;;){
    position=startAt(n)
    if(saved)Object.assign(position,saved,{n})
@@ -327,9 +347,35 @@ async function go(n,{saved,index=0,play=false,delta=1,seek=false}={}){
    showPage();controls();window.scrollTo(0,0)
    say('本文を確認しています…')
    try{
-     const raw=await getPage(current,n)
+     const lead=!index&&!saved?.index&&!saved?.done&&!saved?.seconds&&!saved?.offset&&
+       !current.changes?.get(n)&&!store.edited(current.id,n)?part=>{
+         if(session!==current||token!==navigation||page)return
+         loadingPage=false
+         page={...part,n}
+         showPage();controls();focusSentence()
+         say(playing?'':'冒頭から再生できます。続きを認識しています。')
+         if(playing)speak()
+         else prefetch()
+       }:null
+     const raw=await getPage(current,n,lead)
      if(session!==current||token!==navigation)return
      current.raw=raw
+     if(page?.partial){
+       const preview=page
+       page=corrected(raw)
+       const matches=preview.phrases.every((phrase,i)=>page.phrases[i]===phrase)
+       if(!matches){
+         stopAudio();position=startAt(n)
+         say('認識結果が変わりました。開始位置を確認してください。')
+       }else{
+         if(preview.waiting)position=startAt(n,preview.phrases.length)
+         say()
+       }
+       showPage();controls();focusSentence(false);bookmark()
+       if(playing&&preview.waiting)speak()
+       else prefetch()
+       return
+     }
      page=corrected(raw)
      const count=page.phrases.length
      if(count){
@@ -337,10 +383,11 @@ async function go(n,{saved,index=0,play=false,delta=1,seek=false}={}){
        const phrase=page.phrases[position.index]
        if(position.phrase!==fingerprint(phrase)){position.offset=0;position.seconds=0}
        position.offset=bounded(position.offset,0,phrase.length-1)
-       if(voice.value.engine!=='extra'||position.sound!==soundKey(phrase))position.seconds=0
+       if(voice.value.engine==='local'||position.sound!==soundKey(phrase))position.seconds=0
      }else if((playing||seek)&&n+delta>0&&n+delta<=total){
        n+=delta;saved=null;continue
      }
+     loadingPage=false
      showPage()
      if(!count&&playing){
        playing=false;position.done=true
@@ -353,10 +400,11 @@ async function go(n,{saved,index=0,play=false,delta=1,seek=false}={}){
      else say(saved&&(position.n>1||position.index||position.offset||position.seconds)?'前回の位置から再開できます。':'聴きたい文をタップして、開始位置を選べます。')
      bookmark()
      if(playing)speak()
+     else prefetch()
      return
    }catch{
      if(session!==current||token!==navigation)return
-     playing=false;failed=true;controls()
+     stopAudio();page=null;loadingPage=false;failed=true;showPage();controls()
      say('このページを読み取れませんでした。再試行するか、ページを移動してください。')
      return
    }
@@ -371,10 +419,25 @@ $('retry').onclick=()=>go(position.n)
 function stopAudio(){
  playing=false;held=false;narrator.stop()
  preparation++;preparing=false
+ clearSlow()
+ cancelAhead()
+}
+function clearSlow(){
+ clearTimeout(slowTimer)
+ $('fastVoice').hidden=true
+}
+$('fastVoice').onclick=()=>{
+ if(!page||!playing||!voice.hasLight()||voice.value.engine!=='extra')return
+ stopAudio()
+ position.seconds=position.offset=0
+ playing=true
+ voice.useLight()
+ speak(true)
 }
 function pause(hard=false){
  if(!session)return
  narrator.report?.()
+ saveAudio()
  // The system's own pause preserves exact audio until the next tap,
  // even when a mobile voice does not publish text boundaries.
  if(!hard&&playing&&narrator.utterance&&speechSynthesis.speaking){
@@ -391,19 +454,23 @@ function pause(hard=false){
    }catch{}
  }
  const pausing=playing||preparing
+ const refill=!hard&&playing&&page&&!page.waiting&&voice.value.engine==='extra'
  if(held&&!hard)playing=false
  else stopAudio()
  bookmark();controls()
  if(pausing&&page)say('一時停止しました。')
+ if(refill)prefetch()
 }
 function jump(index){
  const play=playing
  if(!page)return
  stopAudio()
+ page.waiting=false
  position=startAt(page.n,index)
  playing=play
  focusSentence();controls();bookmark();say()
  if(play)speak()
+ else prefetch()
 }
 function step(delta){
  if(!page)return
@@ -417,35 +484,129 @@ $('next').onclick=()=>step(1)
 function soundKey(phrase){
  return fingerprint(voice.key()+'|'+voice.words(phrase).words)
 }
-function prefetch(){
- if(!page||!playing)return
- if(position.n<session.book.total)getPage(session,position.n+1).catch(()=>{})
- if(voice.value.engine==='extra'){
-   const next=page.phrases[position.index+1]
-   if(next)narrator.extra.make(voice.words(next).words,voice.value).catch(()=>{})
+function primeVoice(){
+ if(voice.ready()&&voice.value.engine!=='local'&&(session||voice.value.engine==='extra'))
+   narrator.extra.prime(voice.value)
+}
+// Never persist audio for a protected or unremembered book. Retain
+// just the current and adjacent generated clips, not a second audiobook.
+function saveAudio(){
+ if(!session?.persist||!page||voice.value.engine!=='extra'||!voice.ready())return
+ const clips=[]
+ let bytes=0
+ for(const phrase of page.phrases.slice(position.index,position.index+3)){
+   const words=voice.words(phrase).words
+   const key=narrator.extra.key(words,voice.value)
+   const data=narrator.extra.cache.get(key)
+   if(!data||(bytes+=data.samples.byteLength)>6*1024*1024)break
+   clips.push([key,data])
  }
+ if(!clips.length)return
+ const keys=JSON.stringify(clips.map(([key])=>key))
+ if(keys===session.lastClips)return
+ session.lastClips=keys
+ store.cacheClips(session.id,clips).catch(()=>{})
+}
+function cancelAhead(){
+ ++aheadEpoch
+ $('ahead').hidden=true
+}
+// Read a bounded window. A silent page costs a page slot, not a voice
+// slot. The same promises serve a manual jump, playback, and prefetch.
+// Only one speculative synthesis may be outstanding at a time.
+function prefetch(){
+ cancelAhead()
+ if(!page||!session||preparing||position.done||document.hidden||$('voiceDialog').open)return
+ const token=aheadEpoch,current=session,first=page,start=position.index
+ const options={...voice.value}
+ const live=()=>token===aheadEpoch&&session===current&&!document.hidden
+ const generated=options.engine!=='local'&&voice.canPlay()
+ const clips=generated?(playing?6:3):0
+ const show=text=>{
+   if(!live()||!generated)return
+   $('ahead').textContent=text
+   $('ahead').hidden=false
+ }
+ // Begin the next OCR in parallel with the sound worker. Do not
+ // traverse an entire scanned book when the reader is idle.
+ async function following(){
+   if(first.partial)return
+   for(let n=first.n+1;n<=Math.min(first.n+3,current.book.total);n++){
+     if(!live())return
+     const raw=await getPage(current,n)
+     if(!live())return
+     const row=corrected(raw)
+     if(row.phrases.length)return row
+   }
+ }
+ async function fill(){
+   const next=following().catch(()=>null)
+   if(!generated){
+     const followingText=first.phrases[start+1]
+     if(playing&&followingText&&options.engine==='local')
+       narrator.queueNext(voice.words(followingText).words,options)
+     return
+   }
+   let row=first,i=start,count=0
+   for(let k=0;k<clips&&live();k++){
+     if(i>=row.phrases.length){
+       if(row!==first)break
+       row=await next;i=0
+       if(!live()||!row)break
+     }
+     const words=voice.words(row.phrases[i++]).words
+     if(!narrator.extra.ready(words,options)){
+       if(!count)show(k===0?'音声準備中':'先読み中')
+       await narrator.extra.make(words,options)
+       if(!live())return
+     }
+     if(!(playing&&row===first&&i===start+1))count++
+     if(count)show(count+'文 準備済み')
+     else if(k===0)$('ahead').hidden=true
+   }
+   if(live()&&count)saveAudio()
+ }
+ fill().catch(()=>{if(live())$('ahead').hidden=true})
 }
 function playbackError(msg){
  stopAudio();controls();bookmark();say(msg)
+ $('checkSound').hidden=false
  $('message').scrollIntoView({block:'center'})
 }
-function speak(){
+$('checkSound').onclick=$('noSound').onclick=()=>voice.help()
+$('undoSilent').onclick=()=>{
+ const first=session?.listenStart
+ if(!first)return
+ $('undoSilent').disabled=true
+ $('undoSilent').textContent=first.n+'ページ目・'+(first.index+1)+'文目に戻りました'
+ go(first.n,{index:first.index})
+}
+function speak(gesture=false){
  if(!playing||!page)return
+ clearSlow()
  if(!voice.canPlay()){playbackError(voice.why());return}
  const i=position.index,phrase=page.phrases[i]
  if(!phrase){step(1);return}
- const extra=voice.value.engine==='extra'
+ const extra=voice.value.engine!=='local'
  const audioId=soundKey(phrase)
  if(position.sound!==audioId)position.seconds=0
  position.phrase=fingerprint(phrase)
  position.sound=audioId
  const {words,map}=voice.words(phrase,extra?0:position.offset)
+ $('checkSound').hidden=true
  controls();focusSentence();bookmark()
  narrator.speak(words,{...voice.value},position.seconds,{
+   gesture,
    loading:()=>{
-     if(!narrator.extra.ready(words,voice.value))say('音声を作っています。初回はしばらくかかります…')
+     if(narrator.extra.ready(words,voice.value))return
+     cancelAhead()
+     $('ahead').textContent='音声準備中'
+     $('ahead').hidden=false
+     say('音声を準備しています…')
+     if(voice.value.engine==='extra'&&voice.hasLight())
+       slowTimer=setTimeout(()=>{$('fastVoice').hidden=false},1400)
    },
-   start:()=>{if(playing){say();prefetch()}},
+   start:()=>{clearSlow();if(playing){say();saveAudio();prefetch()}},
    position:(at,seconds)=>{
      if(!playing)return
      if(!extra)position.offset=map[at]??position.offset
@@ -454,13 +615,17 @@ function speak(){
    },
    error:playbackError,
    end:()=>{
-     if(!playing)return
+     if(!playing){narrator.stop();return}
      if(i+1<page.phrases.length){
        position=startAt(page.n,i+1)
        speak()
+     }else if(page.partial){
+       page.waiting=true
+       say('続きの文字を認識しています…')
      }else if(page.n<session.book.total)go(page.n+1,{play:true})
      else{
        playing=false;position.done=true;position.seconds=position.offset=0
+       cancelAhead()
        controls();bookmark();say('最後まで読み終えました。')
        $('message').scrollIntoView({block:'center'})
      }
@@ -469,11 +634,25 @@ function speak(){
 }
 function play(){
  if(playing){pause();return}
- if(!page)return
- if(page.skipped&&!position.done&&page.n===session.book.total){
+ if(!session||!page&&!loadingPage)return
+ if(page?.skipped&&!position.done&&page.n===session.book.total){
    say('最後のページです。読み上げる本文はありません。');return
  }
  if(!voice.canPlay()){voice.show();return}
+ // Hardware mute cannot be inferred from speech events. Keep the point
+ // of the last deliberate Play so a silent run can be undone explicitly.
+ if(voice.value.engine==='local'){
+   session.listenStart=position.done?startAt():startAt(position.n,position.index)
+   $('undoSilent').hidden=false
+   $('undoSilent').disabled=false
+   $('undoSilent').textContent='再生開始位置に戻る（'+session.listenStart.n+'ページ目・'+(session.listenStart.index+1)+'文目）'
+ }else $('undoSilent').hidden=true
+ if(loadingPage||page.waiting){
+   playing=true
+   narrator.prepare(voice.value,true)
+   controls()
+   return
+ }
  if(held){
    held=false;playing=true
    try{
@@ -481,18 +660,21 @@ function play(){
      if(speechSynthesis.speaking&&narrator.utterance){controls();say();return}
    }catch{}
  }
- if(voice.value.engine==='extra'){
-   try{narrator.ensureAudio()}catch(e){playbackError(e.message);return}
+ if(position.done||page.skipped){
+   // go() first cancels the previous sentence. Prepare the output
+   // synchronously while getPage() is waiting for the next text page.
+   go(position.done?1:page.n+1,{play:true})
+   narrator.prepare(voice.value,true)
+   return
  }
- if(position.done){go(1,{play:true});return}
- if(page.skipped){go(page.n+1,{play:true});return}
- stopAudio();playing=true;say();speak()
+ stopAudio();playing=true;say();speak(true)
 }
 $('play').onclick=play
 $('restart').onclick=()=>go(1)
 $('prepare').onclick=async()=>{
  if(preparing){preparation++;preparing=false;controls();return}
  if(!page)return
+ cancelAhead()
  const token=++preparation
  preparing=true
  const {phrases}=page,options={...voice.value}
@@ -503,6 +685,7 @@ $('prepare').onclick=async()=>{
      await narrator.extra.make(voice.words(text).words,options)
    }
    if(token!==preparation)return
+   saveAudio()
    if(phrases.every(t=>narrator.extra.ready(voice.words(t).words,options)))prepared=true
    else say('準備できる長さを超えました。必要な分を順番に合成して再生します。')
  }catch(e){if(token===preparation)say(e.message)}
@@ -595,7 +778,11 @@ async function offline(){
  }catch{$('offline').textContent='オフライン未設定'}
 }
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden){narrator.report?.();bookmark()}
+ if(document.hidden){narrator.report?.();bookmark();saveAudio()}
+ else if(session&&!$('voiceDialog').open){
+   primeVoice()
+   if(playing)prefetch()
+ }
 })
 window.addEventListener('pagehide',()=>{
  voice.stopTest();pause(true);narrator.close()
@@ -611,3 +798,13 @@ if(embedded){
 }
 restore()
 offline()
+// A help link can open the audio check without a book. It never starts
+// playback, changes the selected voice, or downloads a pack on its own.
+function soundLink(){
+ if(!embedded&&location.hash==='#sound'){
+   voice.help()
+   history.replaceState(null,'',location.pathname+location.search)
+ }
+}
+window.addEventListener('hashchange',soundLink)
+soundLink()

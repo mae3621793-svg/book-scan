@@ -96,12 +96,16 @@ header{min-height:81px}
 #currentVoice span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #speed{min-height:37px;flex:none;min-width:68px}
 #indicator{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13px;color:var(--sub)}
+.reading-progress{text-align:center;flex:none;line-height:1.35}
+#ahead{font-size:11px;color:var(--deep);white-space:nowrap}
 .transport{display:grid;grid-template-columns:1fr minmax(116px,1.8fr) 1fr;gap:6px;align-items:center;margin-top:4px}
 .transport button{min-height:54px;font-size:17px;border-radius:30px}
 .transport .link{flex-direction:column;font-size:11px;gap:1px}
 .transport svg,.transport .link svg{width:24px;height:24px}
 #play[aria-pressed=true]{background:var(--gold);color:var(--ink)}
 #prepare{margin:5px auto 0;font-size:13px;min-height:34px}
+#fastVoice{grid-column:1/-1;margin:6px auto 0;min-height:40px;font-size:14px}
+#noSound{margin:3px auto 0;min-height:34px;font-size:13px;color:var(--sub);text-decoration:underline;text-underline-offset:3px}
 dialog{padding:0;overflow:hidden;width:min(540px,calc(100% - 24px));max-height:88vh;max-height:88dvh;color:var(--ink);background:var(--paper);border:none;border-radius:24px;box-shadow:0 20px 70px #0c392831}
 dialog[open]{display:flex;flex-direction:column}
 dialog::backdrop{background:#0a2f29a1}
@@ -114,6 +118,8 @@ dialog::backdrop{background:#0a2f29a1}
 form .actions{padding:12px 0 0}
 .segment{background:var(--mint);padding:4px;border-radius:15px;gap:2px}
 .segment button{background:none;font-size:15px;min-height:41px;border-radius:12px}
+#engines{grid-template-columns:repeat(3,minmax(0,1fr))}
+#engines button{font-size:14px;padding:8px 3px}
 .segment [aria-pressed=true]{background:white;box-shadow:0 1px 5px #17412817}
 #rate{margin-top:4px}
 #rateNumber{font-size:16px}
@@ -124,6 +130,8 @@ details>*+*{margin-top:10px}
 #words span{overflow-wrap:anywhere}
 #words button{flex:none}
 .inside p[role=status]{font-size:14px;color:var(--deep)}
+#soundCheck{display:block;width:100%;min-height:44px}
+#checkSound{margin-bottom:12px}
 p:empty{display:none}
 #image{max-height:32vh;overflow:auto;border-radius:10px;text-align:center;background:#e7ebe4;line-height:0}
 #image canvas{width:100%;height:auto}
@@ -159,7 +167,7 @@ p:empty{display:none}
  .deck{display:grid;grid-template-columns:1fr 1.25fr;gap:0 12px}
  .deck .bar{gap:5px}
  .transport{margin:0}
- #prepare{grid-column:1/-1;margin:0 auto}
+ #prepare,#noSound{grid-column:1/-1;margin:0 auto}
 }
 @media(min-width:740px) and (min-height:620px){
  .wrap{max-width:736px}

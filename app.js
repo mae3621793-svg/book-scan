@@ -63,6 +63,20 @@ function previewCanvas(input,page,side,size,angle=page.tilt[side]){
  if(effective(page,side)==='text')Scan.enhance(out)
  return raw?out:adjustAngle(out,angle)
 }
+// Use only the camera's existing measurements for the contact sheet.
+// Preparing a full correction is reserved for an explicit preview or export.
+function quickPreview(image,cut,side,{box,w,h}){
+ const crop=mode.value==='original'?null:box
+ const left=side===1?cut:crop?Math.max(0,(crop.l-2)/w):0
+ const right=side===0?cut:crop?Math.min(1,(crop.r+2)/w):1
+ const top=crop?Math.max(0,(crop.t-2)/h):0,bottom=crop?Math.min(1,(crop.b+2)/h):1
+ const width=(right-left)*image.width,height=(bottom-top)*image.height
+ const scale=Math.min(1,220/Math.max(width,height))
+ const out=document.createElement('canvas')
+ out.width=Math.max(1,Math.round(width*scale));out.height=Math.max(1,Math.round(height*scale))
+ out.getContext('2d').drawImage(image,left*image.width,top*image.height,width,height,0,0,out.width,out.height)
+ return out
+}
 function adjustAngle(source,degrees){
  if(!degrees)return source
  const rad=degrees*Math.PI/180,s=Math.abs(Math.sin(rad)),c=Math.abs(Math.cos(rad))
@@ -77,16 +91,17 @@ function adjustAngle(source,degrees){
  return out
 }
 async function thumbnails(items,token){
- let last,input
+ let last,input,live
  for(const {page,side,img} of items){
   if(token!==generation)return
   try{
    if(last!==page){
-    input=await photoPixels(page,true)
+    live=page.pending?.live
+    input=live?await loadPhoto(page,true):await photoPixels(page,true)
     if(token!==generation)return
     last=page
    }
-   const c=previewCanvas(input,page,side,220)
+   const c=live?quickPreview(input,page.cut,side,live):previewCanvas(input,page,side,220)
    img.src=c.toDataURL('image/jpeg',.84)
    c.width=c.height=0
   }catch{img.alt='確認する'}
@@ -100,7 +115,9 @@ function render(){
  const start=grid*perGrid
  const visible=entries.slice(start,start+perGrid)
  document.getElementById('selection').hidden=!entries.length
- document.getElementById('formatHint').textContent='画像をタップして確認・調整できます。チェックしたページを番号順に保存します。'
+ document.getElementById('formatHint').textContent=pages.some(page=>page.pending)&&mode.value!=='original'?
+   '撮影直後は補正前の写真を表示します。画像をタップすると仕上がりを確認できます。保存時は選んだページを番号順に補正します。':
+   '画像をタップして確認・調整できます。チェックしたページを番号順に保存します。'
  pager.hidden=entries.length<=perGrid
  prev.disabled=grid===0
  next.disabled=start+perGrid>=entries.length
@@ -126,6 +143,18 @@ function render(){
  thumbnails(tasks,++generation)
 }
 async function openDetail(page,side,num){
+ if(detail.open||editor.open||document.body.classList.contains('busy'))return
+ if(page.pending){
+  busy(true)
+  note.textContent=num+'ページ目の仕上がりを確認中…'
+  try{
+   await prepareCapture(page)
+   note.textContent='画面を閉じる前にPDFを保存してください。'
+  }catch{
+   note.textContent='紙面を補正できませんでした。写真は残っています。再度お試しください。'
+   return
+  }finally{busy(false)}
+ }
  const i=pages.indexOf(page)
  const source=new Image()
  source.src=page.thumbnail||page.url
@@ -200,15 +229,55 @@ function appendPhoto(blob,image,fromPDF=false){
   if(!blob)throw Error('画像の作成に失敗しました')
   storePhoto(blob,image,Scan.initial(image,null,0,true,{single:fromPDF&&image.width<=image.height}))
 }
-// Acknowledge the shutter only after keeping the full JPEG. The uncorrected
-// split remains usable even if the device runs out of memory during analysis.
+// Preserve the same 1050px analysis sample that Scan.initial used to
+// process immediately. Encode it losslessly after returning the shutter
+// controls. The full JPEG is always the source for the PDF itself.
+function captureSample(image,pending){
+ let c
+ try{c=Scan.sample(image,0,1050)}catch{return null}
+ // Give Safari a chance to paint the checkmark and play the chime first.
+ // The camera does not wait for this task, even when the user taps Done.
+ return new Promise(resolve=>setTimeout(()=>{
+   // Record just the 256px edge coordinates from the live sample.
+   // A decoded PNG can round the resampled edge gradient differently.
+   if(pending.live.box){
+    try{pending.geometry=Scan.geometry(c,pending.live)}catch{}
+   }
+   try{c.toBlob(resolve,'image/png')}catch{resolve(null)}
+   finally{c.width=c.height=0}
+ },36))
+}
 function storeCapture(blob,image,frame){
   const cut=frame.spine?frame.spine.x/frame.w:.5
   if(order.value==='whole')order.value='rtl'
+  const {box,spine,w,h}=frame
+  const pending={live:{box,spine,w,h}}
+  pending.sample=captureSample(image,pending)
   return storePhoto(blob,image,{
     split:true,cut,mesh:Scan.rectangle(cut),choices:['auto','auto','auto'],
-    stats:[0,1,2].map(()=>({type:'color'}))
+    pending
   })
+}
+async function loadPhoto(page,reduced){
+ const proxy=reduced&&await page.pending?.sample
+ const image=new Image()
+ if(proxy?.size){
+  const url=URL.createObjectURL(proxy)
+  try{image.src=url;await image.decode();return image}
+  catch{}finally{URL.revokeObjectURL(url)}
+ }
+ image.src=reduced&&page.thumbnail||page.url
+ await image.decode()
+ return image
+}
+async function prepareCapture(page){
+ if(!page.pending)return
+ const image=await loadPhoto(page,true)
+ try{
+  const state=Scan.initial(image,page.pending.live,0,true,{geometry:page.pending.geometry})
+  Object.assign(page,state)
+  delete page.pending
+ }finally{image.removeAttribute('src')}
 }
 const sideName=['左','右','全体']
 function effective(page,side){
@@ -538,11 +607,7 @@ async function photoPixels(page,reduced){
   if(!reduced&&typeof createImageBitmap==='function'){
    try{image=await createImageBitmap(page.blob)}catch{}
   }
-  if(!image){
-   image=new Image()
-   image.src=reduced&&page.thumbnail||page.url
-   await image.decode()
-  }
+  if(!image)image=await loadPhoto(page,reduced)
   source=Scan.sample(image,page.angle,reduced?1050:Infinity)
   return Scan.pixels(source)
  }finally{
@@ -552,6 +617,26 @@ async function photoPixels(page,reduced){
  }
 }
 
+// Shadows or fingers can cause a page full of text to be saved in
+// colour. Keep that JPEG intact and recognise only a separate copy
+// when the layout shows a dense body of aligned text.
+async function bodyForRecognition(image){
+ if(image.width>=image.height)return null
+ let copy
+ try{
+  const {measurePage,createOcrImage}=await import('./reader-layout.js')
+  const layout=measurePage(image)
+  const {glyphs,count,w,h,col,row,vertical}=layout
+  const density=count/(w*h),along=vertical?col:row,across=vertical?row:col
+  if(glyphs<200||density<.015||density>.22||along<1.55||along<across*1.25)return null
+  copy=Scan.sample(image,0,1900)
+  createOcrImage(copy,layout,vertical)
+  return {image:copy,vertical}
+ }catch{
+  if(copy)copy.width=copy.height=0
+  return null
+ }
+}
 async function writePhoto(pdf,page,reader,status){
  let input,reduced=false
  for(const side of selectedSides(page)){
@@ -589,12 +674,17 @@ async function writePhoto(pdf,page,reader,status){
    sheet.setRotation(PDFLib.degrees(angle))
    const options={x:pos[0],y:pos[1],width:w,height:h,rotate:PDFLib.degrees(angle)}
    sheet.drawImage(data,options)
-   if(text&&ocr.checked){
-    status.stage='文字認識'
-    note.textContent='文字を認識中… '+pdf.getPageCount()+' / '+pageCount()
-    const ok=await reader.add(pdf,sheet,c,page.stats[side].vertical,options)
-    if(ok)status.read++
-    else status.missed++
+   if(ocr.checked&&(text||mode.value==='auto'&&page.choices[side]==='auto')){
+    const source=text?{image:c,vertical:page.stats[side].vertical}:await bodyForRecognition(c)
+    if(source){
+     status.stage='文字認識'
+     note.textContent='文字を認識中… '+pdf.getPageCount()+' / '+pageCount()
+     try{
+      const ok=await reader.add(pdf,sheet,source.image,source.vertical,options)
+      if(ok)status.read++
+      else status.missed++
+     }finally{if(source.image!==c)source.image.width=source.image.height=0}
+    }
    }
   }finally{if(c)c.width=c.height=0}
  }
@@ -607,6 +697,12 @@ async function correctedPDF(status){
   for(const [i,page] of pages.entries()){
    if(!selectedSides(page).length)continue
    status.index=i+1
+   if(page.pending){
+    status.stage='紙面の検出'
+    note.textContent='紙面を補正中… '+(pdf.getPageCount()+1)+' / '+pageCount()
+    await new Promise(resolve=>setTimeout(resolve,0))
+    await prepareCapture(page)
+   }
    note.textContent='PDFを作成中… '+(pdf.getPageCount()+1)+' / '+pageCount()
    await writePhoto(pdf,page,reader,status)
   }

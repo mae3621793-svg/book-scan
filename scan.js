@@ -126,10 +126,10 @@ const Scan=(()=>{
   const c=sample(image,0,256),w=c.width,h=c.height,stand=new Uint8Array(w*h)
   const g=luminance(c.getContext('2d'),w,h,stand)
   const rgb=pixels(c).data; c.width=c.height=0
-  const result=w>=64&&h>=64?inspectSpread(g,w,h,stand):{}
+  const result=!live?.box&&w>=64&&h>=64?inspectSpread(g,w,h,stand):{}
   const box=live?.box||result.box
   const spine=live?.spine||result.spine
-  const trough=w>=120&&w>h?crease(g,w,h):null
+  const trough=!box&&w>=120&&w>h?crease(g,w,h):null
   const fold=box?spine:trough||spine
   const split=!!(live||box||trough||(spine&&w>h*1.06))
   const cut=fold?fold.x/w:.5,mesh=rectangle(cut)
@@ -159,7 +159,7 @@ const Scan=(()=>{
     if(e!==null&&Math.abs(x-start)<w*.042)points[side].push([x,y])
    }
   }
-  const slopes=points.map(a=>{
+  const slopes=box?.slopes||points.map(a=>{
    if(a.length<8)return -fold.slope
    const first=a.slice(0,4),last=a.slice(-4)
    return (mid(last.map(p=>p[0]))-mid(first.map(p=>p[0])))/(last[2][1]-first[2][1])
@@ -830,10 +830,10 @@ const Paper=(()=>{
  }
  function initial(image,live,angle=0,preview=false,settings={}){
   const c=sample(image,angle,1050)
-  const {mesh,split,cut}=settings.single?{mesh:rectangle(),split:false,cut:.5}:geometry(c,live)
+  const {mesh,split,cut}=settings.single?{mesh:rectangle(),split:false,cut:.5}:settings.geometry||geometry(c,live)
   // The list and editor only need the analysis image. Keep full JPEGs compressed.
   let thumbnail='',stats
-  if(preview&&Math.max(image.width,image.height)>1050){
+  if(preview&&(live||Math.max(image.width,image.height)>1050)){
    try{thumbnail=c.toDataURL('image/jpeg',.88)}catch{}
    if(thumbnail==='data:,')thumbnail=''
   }
@@ -875,5 +875,5 @@ const Paper=(()=>{
   }
   return {add,close}
  }
- return {initial,sample,pixels,map,rectangle,flatten,analyze,type,label,enhance,reader,classify}
+ return {initial,sample,pixels,map,rectangle,geometry,flatten,analyze,type,label,enhance,reader,classify}
 })()
